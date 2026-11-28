@@ -231,49 +231,63 @@ func TestCrossOrigin(t *testing.T) {
 	local, tn := startGateway(t, nil), startTailnetGateway(t, nil, tailnetPassword)
 	token := newSession(t, tn)
 	tests := []struct {
-		name         string
-		method, host string
-		header       map[string]string
-		wantCode     int
+		name               string
+		method, host, path string // path は空なら /x
+		header             map[string]string
+		wantCode           int
 	}{
-		{"ブラウザ以外（curl など）", "GET", "metrics.agent-box.localhost:8700", nil, 200},
-		{"同じオリジンの fetch", "GET", "metrics.agent-box.localhost:8700",
+		{"ブラウザ以外（curl など）", "GET", "metrics.agent-box.localhost:8700", "", nil, 200},
+		{"同じオリジンの fetch", "GET", "metrics.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Origin": "http://metrics.agent-box.localhost:8700"}, 200},
-		{"同じオリジンからの送信", "POST", "llm.agent-box.localhost:8700",
+		{"同じオリジンからの送信", "POST", "llm.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Origin": "http://llm.agent-box.localhost:8700"}, 200},
-		{"同じオリジンからの送信（ポート番号なし）", "POST", "llm.agent-box.localhost",
+		{"同じオリジンからの送信（ポート番号なし）", "POST", "llm.agent-box.localhost", "",
 			map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Origin": "http://llm.agent-box.localhost"}, 200},
-		{"Origin にだけポート番号がある", "POST", "llm.agent-box.localhost", map[string]string{"Origin": "http://llm.agent-box.localhost:8700"}, 403},
-		{"アドレスバーから開く", "GET", "term.agent-box.localhost:8700",
+		{"Origin にだけポート番号がある", "POST", "llm.agent-box.localhost", "", map[string]string{"Origin": "http://llm.agent-box.localhost:8700"}, 403},
+		{"アドレスバーから開く", "GET", "term.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
-		{"一覧のページからのリンク", "GET", "term.agent-box.localhost:8700",
+		{"アドレスバーから、入口のほかの URL を開く", "GET", "metrics.agent-box.localhost:8700", "",
+			map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
+		{"画面の中のリンク", "GET", "metrics.agent-box.localhost:8700", "",
+			map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
+		{"一覧のページからのリンク", "GET", "term.agent-box.localhost:8700", "/",
 			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
-		{"別のサイトからのリンク", "GET", "llm.agent-box.localhost:8700",
+		{"一覧のページから、指標の入口へのリンク", "GET", "metrics.agent-box.localhost:8700", "/vmui/",
+			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
+		{"ほかの画面から、入口のほかの URL への移動", "GET", "metrics.agent-box.localhost:8700", "/api/v1/admin/tsdb/delete_series",
+			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 403},
+		{"別のサイトから、入口のほかの URL への移動", "GET", "logs.agent-box.localhost:8700", "",
+			map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 403},
+		{"別のサイトからのリンク", "GET", "llm.agent-box.localhost:8700", "/",
 			map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
-		{"別のサイトからの fetch", "GET", "metrics.agent-box.localhost:8700",
+		{"別のサイトからの fetch", "GET", "metrics.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", "Origin": "https://evil.example"}, 403},
-		{"別のサイトからの script 要素", "GET", "metrics.agent-box.localhost:8700",
+		{"別のサイトからの script 要素", "GET", "metrics.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "script"}, 403},
-		{"別のサイトの iframe", "GET", "term.agent-box.localhost:8700",
+		{"別のサイトの iframe", "GET", "term.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe"}, 403},
-		{"ほかの画面（同じサイト）からの fetch", "GET", "term.agent-box.localhost:8700",
+		{"ほかの画面（同じサイト）からの fetch", "GET", "term.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors", "Origin": "http://llm.agent-box.localhost:8700"}, 403},
-		{"別のサイトからのフォームの送信", "POST", "llm.agent-box.localhost:8700",
+		{"別のサイトからのフォームの送信", "POST", "llm.agent-box.localhost:8700", "",
 			map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Origin": "https://evil.example"}, 403},
-		{"Sec-Fetch-* を送らないブラウザの、別のオリジンからの送信", "POST", "llm.agent-box.localhost:8700",
+		{"Sec-Fetch-* を送らないブラウザの、別のオリジンからの送信", "POST", "llm.agent-box.localhost:8700", "",
 			map[string]string{"Origin": "https://evil.example"}, 403},
-		{"Origin が null", "POST", "llm.agent-box.localhost:8700", map[string]string{"Origin": "null"}, 403},
-		{"Origin のポートが違う", "POST", "llm.agent-box.localhost:8700", map[string]string{"Origin": "http://llm.agent-box.localhost:9999"}, 403},
-		{"tailnet: 同じオリジンからの送信", "POST", "agent-box.example.ts.net:8445",
+		{"Origin が null", "POST", "llm.agent-box.localhost:8700", "", map[string]string{"Origin": "null"}, 403},
+		{"Origin のポートが違う", "POST", "llm.agent-box.localhost:8700", "", map[string]string{"Origin": "http://llm.agent-box.localhost:9999"}, 403},
+		{"tailnet: 同じオリジンからの送信", "POST", "agent-box.example.ts.net:8445", "",
 			map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Origin": "https://agent-box.example.ts.net:8445"}, 200},
-		{"tailnet: ほかの画面から一覧のページ（443）への送信", "POST", "agent-box.example.ts.net",
+		{"tailnet: ほかの画面から一覧のページ（443）への送信", "POST", "agent-box.example.ts.net", "",
 			map[string]string{"Origin": "https://agent-box.example.ts.net:8445"}, 403},
-		{"tailnet: http の Origin", "POST", "agent-box.example.ts.net:8445", map[string]string{"Origin": "http://agent-box.example.ts.net:8445"}, 403},
-		{"tailnet: ほかの画面（ポート違い）からの fetch", "GET", "agent-box.example.ts.net:8443",
+		{"tailnet: http の Origin", "POST", "agent-box.example.ts.net:8445", "", map[string]string{"Origin": "http://agent-box.example.ts.net:8445"}, 403},
+		{"tailnet: ほかの画面（ポート違い）からの fetch", "GET", "agent-box.example.ts.net:8443", "",
 			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors", "Origin": "https://agent-box.example.ts.net:8445"}, 403},
-		{"tailnet: 一覧のページからのリンク", "GET", "agent-box.example.ts.net:8443",
+		{"tailnet: ほかの画面から、入口のほかの URL への移動", "GET", "agent-box.example.ts.net:8446", "/api/v1/admin/tsdb/delete_series",
+			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 403},
+		{"tailnet: 一覧のページから、ログの入口へのリンク", "GET", "agent-box.example.ts.net:8447", "/select/vmui/",
 			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
-		{"localhost に https の Origin", "POST", "llm.agent-box.localhost:8700", map[string]string{"Origin": "https://llm.agent-box.localhost:8700"}, 403},
+		{"tailnet: 一覧のページからのリンク", "GET", "agent-box.example.ts.net:8443", "/",
+			map[string]string{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, 200},
+		{"localhost に https の Origin", "POST", "llm.agent-box.localhost:8700", "", map[string]string{"Origin": "https://llm.agent-box.localhost:8700"}, 403},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -281,7 +295,11 @@ func TestCrossOrigin(t *testing.T) {
 			if isTailnet(tt.host) {
 				gw, header = tn, withSession(token, tt.header)
 			}
-			if res, body := get(t, gw, tt.method, tt.host, "/x", header); res.StatusCode != tt.wantCode {
+			path := tt.path
+			if path == "" {
+				path = "/x"
+			}
+			if res, body := get(t, gw, tt.method, tt.host, path, header); res.StatusCode != tt.wantCode {
 				t.Errorf("got %d %q, want %d", res.StatusCode, body, tt.wantCode)
 			}
 		})
@@ -541,7 +559,7 @@ func TestLocalRejectsTailnet(t *testing.T) {
 	}
 }
 
-// 画面ごとのポートが、一覧のページ（data-port）と tailscale serve を設定するスクリプトで一致している
+// 画面ごとのポートと入口が、一覧のページ（data-port・data-path）と tailscale serve を設定するスクリプトで一致している
 func TestTailnetPortsInSync(t *testing.T) {
 	var want []string
 	for _, p := range tailnetPorts {
@@ -553,10 +571,14 @@ func TestTailnetPortsInSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entries := screens(upstreams{})
 	got := []string{tailnetPorts[""]}
-	for _, m := range regexp.MustCompile(`data-host="(\w+)" data-port="(\d+)"`).FindAllStringSubmatch(string(index), -1) {
+	for _, m := range regexp.MustCompile(`data-host="(\w+)" data-port="(\d+)" data-path="([^"]*)"`).FindAllStringSubmatch(string(index), -1) {
 		if tailnetPorts[m[1]] != m[2] {
 			t.Errorf("index.html: %s の data-port は %s、tailnetPorts は %s", m[1], m[2], tailnetPorts[m[1]])
+		}
+		if entries[m[1]].entry != m[3] {
+			t.Errorf("index.html: %s の data-path は %s、画面の入口は %s", m[1], m[3], entries[m[1]].entry)
 		}
 		got = append(got, m[2])
 	}

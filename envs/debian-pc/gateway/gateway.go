@@ -36,11 +36,12 @@ type upstreams struct {
 // site は、1 つのオリジンで開く画面
 type site struct {
 	handler http.Handler
+	entry   string // 画面の入口のパス（別のオリジンのページから移動できるのはここだけ。web/index.html の data-path と合わせる）
 	scheme  string // オリジンのスキーム（ブラウザが送る Origin と比べる）
 }
 
-// screens は、画面の名前（"" は一覧のページ）ごとのハンドラーを返す
-func screens(up upstreams) map[string]http.Handler {
+// screens は、画面の名前（"" は一覧のページ）ごとの画面を返す（scheme は呼び出し側で決める）
+func screens(up upstreams) map[string]site {
 	metrics := newProxy(up.metrics)
 
 	index := http.NewServeMux()
@@ -52,13 +53,13 @@ func screens(up upstreams) map[string]http.Handler {
 	dash.Handle("GET /api/v1/query", metrics)
 	dash.Handle("GET /api/v1/query_range", metrics)
 
-	return map[string]http.Handler{
-		"":        index,
-		"dash":    dash,
-		"term":    newProxy(up.term),
-		"llm":     newProxy(up.llm),
-		"metrics": metrics,
-		"logs":    newProxy(up.logs),
+	return map[string]site{
+		"":        {handler: index, entry: "/"},
+		"dash":    {handler: dash, entry: "/"},
+		"term":    {handler: newProxy(up.term), entry: "/"},
+		"llm":     {handler: newProxy(up.llm), entry: "/"},
+		"metrics": {handler: metrics, entry: "/vmui/"},
+		"logs":    {handler: newProxy(up.logs), entry: "/select/vmui/"},
 	}
 }
 
@@ -67,12 +68,13 @@ func screens(up upstreams) map[string]http.Handler {
 // SSH の認証を通ったリクエストなので、ログインは求めない
 func newHandler(up upstreams) http.Handler {
 	sites := map[string]site{}
-	for name, h := range screens(up) {
+	for name, s := range screens(up) {
 		host := domain
 		if name != "" {
 			host = name + "." + domain
 		}
-		sites[host] = site{h, "http"}
+		s.scheme = "http"
+		sites[host] = s
 	}
 	return rejectProxied(guard(sites))
 }
@@ -88,8 +90,9 @@ func newTailnetHandler(up upstreams, host, password string) http.Handler {
 // tailnetSites は、tailnet の入口の画面を、ポートで振り分けるハンドラーを返す
 func tailnetSites(up upstreams, host string) http.Handler {
 	sites := map[string]site{}
-	for name, h := range screens(up) {
-		sites[net.JoinHostPort(hostname(host), tailnetPorts[name])] = site{h, "https"}
+	for name, s := range screens(up) {
+		s.scheme = "https"
+		sites[net.JoinHostPort(hostname(host), tailnetPorts[name])] = s
 	}
 	return guard(sites)
 }
@@ -109,7 +112,7 @@ func rejectProxied(h http.Handler) http.Handler {
 
 // guard は、次のリクエストを拒否してから、ホスト名に対応するハンドラーに渡す。
 //   - 知らないホスト名（DNS リバインディングで、外部のサイトから PC 内の画面を読まれないように）
-//   - 別のオリジンのページからのリクエスト（画面の移動は除く）
+//   - 別のオリジンのページからのリクエスト（画面の入口への移動は除く）
 func guard(sites map[string]site) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s, ok := lookup(sites, r.Host)
@@ -117,7 +120,7 @@ func guard(sites map[string]site) http.Handler {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
-		if !allowed(r, s.scheme) {
+		if !allowed(r, s.scheme, s.entry) {
 			http.Error(w, "cross-origin request", http.StatusForbidden)
 			return
 		}
@@ -157,13 +160,20 @@ func hostname(host string) string {
 }
 
 // allowed は、リクエストが同じオリジン（スキームが scheme）のページから来たか、画面の移動なら true を返す。
+// 別のオリジンのページからの画面の移動は、画面の入口（パスが entry）にだけ許す。
 // ブラウザ以外（curl など）は Sec-Fetch-* も Origin も送らないので通す
-func allowed(r *http.Request, scheme string) bool {
+func allowed(r *http.Request, scheme, entry string) bool {
+	fetchSite := r.Header.Get("Sec-Fetch-Site")
 	if isNavigation(r) {
-		// 一覧のページから各画面へのリンクなど。表示するだけで何も変えない
-		return true
+		switch fetchSite {
+		case "", "same-origin", "none": // 画面の中のリンク、アドレスバー、ブックマークなど
+			return true
+		}
+		// 一覧のページから各画面へのリンクなど。入口のほかの URL（GET で何かを変える API など）は、
+		// ほかの画面（XSS など）や別のサイトのページから開かせない
+		return r.URL.Path == entry
 	}
-	switch r.Header.Get("Sec-Fetch-Site") {
+	switch fetchSite {
 	case "", "same-origin", "none":
 	default: // same-site（ほかの画面）、cross-site
 		return false

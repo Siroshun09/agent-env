@@ -338,6 +338,9 @@ jobs:
           test "$(gw_code dash.agent-box.localhost:8700 / -H 'X-Forwarded-Host: dash.agent-box.localhost')" = 403
           test "$(gw_code dash.agent-box.localhost:8700 '/api/v1/query?query=up' -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Mode: cors')" = 403
           test "$(gw_code dash.agent-box.localhost:8700 '/api/v1/admin/tsdb/delete_series?match[]=x')" = 404
+          # 別のオリジンのページからの画面の移動は、画面の入口にだけ許す
+          test "$(gw_code metrics.agent-box.localhost:8700 /vmui/ -H 'Sec-Fetch-Site: same-site' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document')" = 200
+          test "$(gw_code metrics.agent-box.localhost:8700 '/api/v1/admin/tsdb/delete_series?match[]=x' -H 'Sec-Fetch-Site: same-site' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document')" = 403
           # 概要ページ（dashboard.html）: どの問い合わせも文法が正しいこと（ゲートウェイ経由で問い合わせる）
           python3 -c 'import json, re, sys; html = open(sys.argv[1]).read(); m = re.search(r"<script type=\"application/json\" id=\"panels\">(.*?)</script>", html, re.S); print("\n".join(s["expr"] for sec in json.loads(m.group(1)) for p in sec["panels"] for s in p["series"]))' \
             /src/envs/debian-pc/gateway/web/dashboard.html > /tmp/dash-exprs

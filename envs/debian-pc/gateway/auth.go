@@ -73,7 +73,7 @@ func (a *tailnetAuth) login(w http.ResponseWriter, r *http.Request) {
 		page("web/login.html").ServeHTTP(w, r)
 	case http.MethodPost:
 		// 別のサイトのページから送らせない（ログイン CSRF）
-		if !allowed(r, "https") {
+		if !allowed(r, "https", loginPath) {
 			http.Error(w, "cross-origin request", http.StatusForbidden)
 			return
 		}
