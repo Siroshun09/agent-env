@@ -420,7 +420,7 @@ jobs:
           for u in agent llama; do
             for dst in 192.168.255.1 100.100.100.100; do
               if runuser -u "${u}" -- timeout 5 bash -c "exec 3<>/dev/tcp/${dst}/80" 2> /tmp/egress.err; then exit 1; fi
-              grep -q "Connection refused" /tmp/egress.err || { echo "${u} -> ${dst}"; cat /tmp/egress.err; exit 1; }
+              grep -q "Connection refused" /tmp/egress.err || { echo "${u} -> ${dst}"; cat /tmp/egress.err; nft list table inet agent_env_egress; exit 1; }
             done
           done
           # root はつながるか、応答が無くて時間切れになる（CI の環境しだい）
