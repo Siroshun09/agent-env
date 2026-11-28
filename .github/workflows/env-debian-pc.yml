@@ -130,8 +130,6 @@ jobs:
             run: ci/container.sh check gateway
           - name: llm
             run: ci/container.sh check llm
-          - name: probe
-            run: exit 1
       - name: llm-offline
         run: ci/container.sh check llm-offline
 
