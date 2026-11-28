@@ -43,9 +43,14 @@ wait_job() { # <名前>
   return "${rc}"
 }
 
-# CI のコンテナなど、電源断で壊れてもよい環境だけ、AGENT_ENV_FAST_DPKG=1 で dpkg の fsync を省く（パッケージの展開が速くなる）
+# CI のコンテナなど、電源断で壊れてもよく、ドキュメントも要らない環境だけ、AGENT_ENV_FAST_DPKG=1 で dpkg の fsync と、ドキュメントなどの展開を省く
 APT_OPTS=()
-if [[ "${AGENT_ENV_FAST_DPKG:-}" == 1 ]]; then APT_OPTS=(-o Dpkg::Options::=--force-unsafe-io); fi
+if [[ "${AGENT_ENV_FAST_DPKG:-}" == 1 ]]; then
+  APT_OPTS=(-o Dpkg::Options::=--force-unsafe-io)
+  # ドキュメント・man ページ・翻訳は展開しない（書き込みが減り、man-db のトリガーも要らなくなる）
+  install -d -m 0755 /etc/dpkg/dpkg.cfg.d
+  printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\npath-exclude=/usr/share/locale/*\n' > /etc/dpkg/dpkg.cfg.d/90-agent-env-fast
+fi
 
 install_ttyd() {
   log "ttyd"

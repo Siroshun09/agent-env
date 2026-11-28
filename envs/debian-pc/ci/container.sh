@@ -20,7 +20,12 @@ case "${1:-}" in
     [[ $# -gt 0 ]] || { echo "使い方: $0 check <名前>..." >&2; exit 2; }
     for name in "$@"; do
       [[ -f "${repo_root}/envs/debian-pc/ci/check-${name}.sh" ]] || { echo "検査がありません: ${name}" >&2; exit 2; }
-      docker exec "${NAME}" bash -euo pipefail "/src/envs/debian-pc/ci/check-${name}.sh"
+      # AGENT_ENV_CI_TRACE=1 なら、実行したコマンドを時刻付きで表示する（検査のどこに時間がかかっているかを調べる）
+      if [[ "${AGENT_ENV_CI_TRACE:-}" == 1 ]]; then
+        docker exec -e 'PS4=+ ${EPOCHREALTIME} ' "${NAME}" bash -euxo pipefail "/src/envs/debian-pc/ci/check-${name}.sh"
+      else
+        docker exec "${NAME}" bash -euo pipefail "/src/envs/debian-pc/ci/check-${name}.sh"
+      fi
     done
     ;;
   *)
