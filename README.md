@@ -37,6 +37,7 @@ envs/debian-pc/                Debian 13 の実 PC
   packages.txt                 インストールするパッケージ
   tools.conf                   apt で入らないツール（ttyd、llama.cpp、Go など）とローカル LLM のモデルのバージョンとハッシュ
   gateway/                     Mac のブラウザから PC 内の画面を開くための入口（Go）と、一覧・監視の概要のページ
+  ci/                          CI の検査スクリプト（bootstrap のテストは検査ごとに別のコンテナで並列に実行する）
   system/                      systemd ユニット、apt の設定とリポジトリ、エージェントのツールの管理者用の設定、GitHub のトークンの使い分けと git のフック
 .github/workflows/             CI（静的検査、ISO のビルド、bootstrap と apply.sh のテスト）
 ```
