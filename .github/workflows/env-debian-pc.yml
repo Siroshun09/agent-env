@@ -56,6 +56,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # 標準ライブラリのコンパイル結果。ubuntu-slim は 1 CPU で、毎回コンパイルすると 1 分近くかかる（テスト自体は 0.1 秒未満）。
+          # キーは Go のバージョン（tools.conf）。ゲートウェイ自身のコンパイルは数秒なので、ソースの変更では更新しない
+          path: ~/.cache/go-build
+          key: go-build-${{ hashFiles('envs/debian-pc/tools.conf') }}
       - name: Go
         run: |
           # shellcheck disable=SC1091
@@ -124,6 +130,8 @@ jobs:
             run: ci/container.sh check gateway
           - name: llm
             run: ci/container.sh check llm
+          - name: probe
+            run: exit 1
       - name: llm-offline
         run: ci/container.sh check llm-offline
 
