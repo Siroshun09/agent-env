@@ -22,6 +22,8 @@ run_unit() {
   cmd="${cmd//%S/\/tmp\/mon\/state}"
   cmd="${cmd//%d/\/tmp\/mon\/cred}"
   cmd="${cmd//\/etc\/agent-env\/monitoring\/scrape.yml/\/tmp\/mon\/scrape.yml}"
+  # VictoriaMetrics は、収集したデータを 30 秒間は問い合わせの結果に出さない（-search.latencyOffset の既定）。検査では待てないので 0 にする
+  if [[ "$1" == agent-env-victoriametrics.service ]]; then cmd="${cmd} -search.latencyOffset=0s"; fi
   (setpriv --reuid=nobody --regid=nogroup --clear-groups bash -c "exec ${cmd}" > "/tmp/mon/$1.log" 2>&1 &)
 }
 

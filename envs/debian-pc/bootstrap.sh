@@ -43,15 +43,6 @@ wait_job() { # <名前>
   return "${rc}"
 }
 
-# CI のコンテナなど、電源断で壊れてもよく、ドキュメントも要らない環境だけ、AGENT_ENV_FAST_DPKG=1 で dpkg の fsync と、ドキュメントなどの展開を省く
-APT_OPTS=()
-if [[ "${AGENT_ENV_FAST_DPKG:-}" == 1 ]]; then
-  APT_OPTS=(-o Dpkg::Options::=--force-unsafe-io)
-  # ドキュメント・man ページ・翻訳は展開しない（書き込みが減り、man-db のトリガーも要らなくなる）
-  install -d -m 0755 /etc/dpkg/dpkg.cfg.d
-  printf 'path-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\npath-exclude=/usr/share/locale/*\n' > /etc/dpkg/dpkg.cfg.d/90-agent-env-fast
-fi
-
 install_ttyd() {
   log "ttyd"
   if [[ "$(sha256sum /usr/local/bin/ttyd 2>/dev/null | cut -d' ' -f1)" != "${TTYD_SHA256}" ]]; then
@@ -163,7 +154,7 @@ log "apt リポジトリ（Debian 以外）"
 export DEBIAN_FRONTEND=noninteractive
 # HTTPS のリポジトリを読むには ca-certificates が先に要る
 apt-get update -q
-apt-get install -y -q --no-install-recommends "${APT_OPTS[@]}" ca-certificates curl
+apt-get install -y -q --no-install-recommends ca-certificates curl
 # 署名鍵はリポジトリに同梱する（取得時に fingerprint を確認済み。各 .sources のコメントを参照）
 install -d -m 0755 /etc/apt/keyrings
 install -m 0644 "${ENV_DIR}"/system/apt/keyrings/*.asc /etc/apt/keyrings/
@@ -180,7 +171,7 @@ start_job gateway build_gateway
 mapfile -t PKGS < <(sed -e 's/#.*//' -e '/^\s*$/d' "${ENV_DIR}/packages.txt")
 # mise と、mise のツールの動作に要るライブラリだけを先に入れ、言語ツールの導入を、残りのパッケージの導入と並行して進める
 # （Node.js は libatomic1 が無いと起動できない。mise はインストール後に node を実行して確かめる）
-apt-get install -y -q --no-install-recommends "${APT_OPTS[@]}" mise libatomic1
+apt-get install -y -q --no-install-recommends mise libatomic1
 
 log "エージェント用ユーザー: ${AGENT_USER}"
 if ! id "${AGENT_USER}" >/dev/null 2>&1; then
@@ -194,7 +185,7 @@ install -m 0644 "${ENV_DIR}/system/mise/config.toml" /etc/mise/config.toml
 start_job mise install_mise_tools
 
 log "apt パッケージ（残り）"
-apt-get install -y -q --no-install-recommends "${APT_OPTS[@]}" "${PKGS[@]}"
+apt-get install -y -q --no-install-recommends "${PKGS[@]}"
 
 log "エージェントのツールの管理者用設定"
 # ユーザー・プロジェクトの設定より優先される。root 所有なので agent ユーザーは変更できない
@@ -292,7 +283,7 @@ if has_nvidia_gpu; then
   if ! "${ENV_DIR}/mok-enroll.sh"; then
     echo "警告: MOK の登録申請に失敗しました。次の bootstrap（apply.sh）で再試行します" >&2
   fi
-  apt-get install -y -q --no-install-recommends "${APT_OPTS[@]}" "${NVIDIA_PKGS[@]}"
+  apt-get install -y -q --no-install-recommends "${NVIDIA_PKGS[@]}"
   if ! nvidia-smi >/dev/null 2>&1; then
     # 初回は nouveau の無効化（initramfs）と、MOK の承認のために再起動が要る
     echo "NVIDIA ドライバーを使うには再起動が必要です（sudo reboot）"
@@ -315,7 +306,7 @@ fi
 
 if has_nvidia_gpu; then
   # 配布バイナリが使う CUDA ランタイム（ドライバーと同じ NVIDIA のリポジトリから）
-  apt-get install -y -q --no-install-recommends "${APT_OPTS[@]}" cuda-cudart-13-5 libcublas-13-5
+  apt-get install -y -q --no-install-recommends cuda-cudart-13-5 libcublas-13-5
   # モデルの置き場所は root 所有にする（llama ユーザーは読むだけ。llama-server が乗っ取られても、
   # root が書き込む場所にシンボリックリンクを置けないように）
   install -d -m 0755 -o root -g root /var/lib/llama /var/lib/llama/models

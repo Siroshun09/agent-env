@@ -101,8 +101,6 @@ jobs:
         run: ci/container.sh check apply
 
   services:
-    env:
-      AGENT_ENV_CI_TRACE: 1 # TODO: 検査の時間の調査が済んだら外す
     # 同じコンテナで bootstrap を 1 回だけ実行し、互いに独立な検査を並列のステップで実行する（待ち時間が長い検査が多い）。
     #   github:     GitHub のトークンの使い分けと git のフック
     #   egress:     LAN・tailnet への通信を止めるファイアウォール
