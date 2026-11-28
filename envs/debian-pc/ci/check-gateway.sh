@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# ゲートウェイとブラウザの端末を、ユニットの ExecStart で起動して確認する。VictoriaMetrics は、ゲートウェイの指標の取得と、概要ページの問い合わせの確認に使う。
-# Debian 13 コンテナ内で root として実行する（run-bootstrap-checks.sh が bootstrap の後に呼ぶ）。
+# ゲートウェイとブラウザの端末を、ユニットの ExecStart で起動して確認する。VictoriaMetrics（monitoring-up が起動している）は、ゲートウェイの指標の取得と、概要ページの問い合わせの確認に使う。
+# Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 # terminal.env は bootstrap が作るので、shellcheck からは見えない
 # shellcheck disable=SC1091
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib-services.sh"
 
-mon_init
-run_unit agent-env-victoriametrics.service
-wait_url http://127.0.0.1:8428/health
-# ゲートウェイ（ユニットの ExecStart をそのまま nobody で実行する。TAILNET_HOST は agent-env-tailnet-serve が書く値の例）
 cmd="$(sed -n 's/^ExecStart=//p' /etc/systemd/system/agent-env-gateway.service)"
 set -a && . /etc/agent-env/terminal.env && set +a
 (setpriv --reuid=nobody --regid=nogroup --clear-groups env TAILNET_HOST=agent-box.example.ts.net TERMINAL_PASSWORD="${TERMINAL_PASSWORD}" \

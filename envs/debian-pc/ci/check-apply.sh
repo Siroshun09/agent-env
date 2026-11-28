@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # apply.sh（手動反映）の動作を確認する。
-# Debian 13 コンテナ内で root として実行する（run-bootstrap-checks.sh が bootstrap の後に呼ぶ）。
+# Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 set -euo pipefail
 
 # apply.sh: GitHub の代わりにローカルの bare リポジトリを origin にする

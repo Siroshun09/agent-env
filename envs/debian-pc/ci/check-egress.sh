@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # agent と llama から LAN・tailnet への通信を止めるファイアウォールを確認する。
-# Debian 13 コンテナ内で root として実行する（run-bootstrap-checks.sh が bootstrap の後に呼ぶ）。
+# Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 set -euo pipefail
 
 # agent と llama から LAN・tailnet への通信を止めるファイアウォール。ユニットを検証し、ルールを読み込んで、

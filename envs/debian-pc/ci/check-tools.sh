@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bootstrap の冪等性と、エージェントのツール・管理者用の設定・ローカル LLM・監視のツールの配置を確認する。
-# Debian 13 コンテナ内で root として実行する（run-bootstrap-checks.sh が bootstrap の後に呼ぶ）。
+# Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 # su - agent -c の中身は agent のシェルで展開するので、単一引用符で渡す
 # shellcheck disable=SC2016
 set -euo pipefail

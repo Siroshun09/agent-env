@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # 監視のサービスを、systemd の代わりにユニットの ExecStart で起動して調べるための関数（check-monitoring.sh などが source する）。
 
+# 監視のユニット（check-*.sh が使う）
+# shellcheck disable=SC2034
+mon_units=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service)
+
 # mon_init: 起動に必要なファイルを /tmp/mon に用意する（%S と %d の置き換え先と、VictoriaMetrics の設定）。
 # VictoriaMetrics の設定は、取得の間隔だけを 30 秒から 2 秒に短くしたものを使う（最初の取得までの待ちを短くするため）
 mon_init() {
@@ -42,3 +46,10 @@ wait_query() {
   for _ in $(seq "${n}"); do "${fn}" "${q}" "${want}" && return 0; sleep 1; done
   "${fn}" "${q}" "${want}"
 }
+
+# start_fake_llm: 偽の llama-server（fake-llm.py）を 127.0.0.1:8080 で起動し、応答するまで待つ。止めるときは stop_fake_llm
+start_fake_llm() {
+  (python3 "$(dirname "${BASH_SOURCE[0]}")/fake-llm.py" & echo $! > /tmp/fake-llm.pid)
+  for _ in $(seq 30); do curl -sf -o /dev/null http://127.0.0.1:8080/models && break; sleep 1; done
+}
+stop_fake_llm() { kill "$(cat /tmp/fake-llm.pid)"; }

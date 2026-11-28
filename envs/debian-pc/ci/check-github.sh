@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # GitHub のトークンの使い分けと、pre-push フックを確認する。
-# Debian 13 コンテナ内で root として実行する（run-bootstrap-checks.sh が bootstrap の後に呼ぶ）。
+# Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 # su - agent -c の中身は agent のシェルで展開するので、単一引用符で渡す
 # shellcheck disable=SC2016
 set -euo pipefail
