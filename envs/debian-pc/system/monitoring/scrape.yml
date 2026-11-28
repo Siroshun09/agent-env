@@ -11,6 +11,10 @@ scrape_configs:
   - job_name: victorialogs
     static_configs:
       - targets: [127.0.0.1:9428]
+  # ゲートウェイ（リクエスト・拒否・ログイン・振り分け先への接続の失敗の数）。内部用の入口から取る
+  - job_name: gateway
+    static_configs:
+      - targets: [127.0.0.1:8702]
   # llama-server（ルーターモード）は、モデルを ?model= で指定して取る。autoload=false にして、
   # 読み込まれていないモデルを読み込ませない（そのモデルは取れず、up が 0 になる）。
   # モデル名は system/llama-models.ini のセクション名と合わせる

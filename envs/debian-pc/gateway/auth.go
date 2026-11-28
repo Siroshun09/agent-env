@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -28,18 +29,20 @@ type tailnetAuth struct {
 	index          string // 一覧のページ（ログイン画面）のホスト名とポート
 	loginURL       string
 	now            func() time.Time
+	metrics        *metrics
 
 	mu       sync.Mutex
 	sessions map[[sha256.Size]byte]time.Time // Cookie の値の SHA-256 → 期限
 }
 
-func newTailnetAuth(host, user, password string) *tailnetAuth {
+func newTailnetAuth(host, user, password string, m *metrics) *tailnetAuth {
 	return &tailnetAuth{
 		user:     user,
 		password: password,
 		index:    tailnetKey(host),
 		loginURL: "https://" + hostname(host) + loginPath,
 		now:      time.Now,
+		metrics:  m,
 		sessions: map[[sha256.Size]byte]time.Time{},
 	}
 }
@@ -53,11 +56,13 @@ func (a *tailnetAuth) wrap(h http.Handler) http.Handler {
 			return
 		}
 		if !a.loggedIn(r) {
+			// ログが増えすぎないよう、指標だけに残す（ログインの有効期限が切れた画面が、定期的に問い合わせることもある）
+			a.metrics.rejected(entryTailnet, reasonUnauthorized)
 			if isNavigation(r) {
 				http.Redirect(w, r, a.loginURL, http.StatusSeeOther)
 				return
 			}
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			http.Error(w, reasonUnauthorized, http.StatusUnauthorized)
 			return
 		}
 		h.ServeHTTP(w, withoutCookie(r, sessionCookie))
@@ -74,14 +79,19 @@ func (a *tailnetAuth) login(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		// 別のサイトのページから送らせない（ログイン CSRF）
 		if !allowed(r, "https", loginPath) {
-			http.Error(w, "cross-origin request", http.StatusForbidden)
+			reject(w, r, a.metrics, entryTailnet, reasonCrossOrigin, http.StatusForbidden)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
-		if !a.valid(r.PostFormValue("user"), r.PostFormValue("password")) {
+		// forwarded_for は tailscale serve が付ける送信元（tailnet での IP）。記録するだけで判断には使わない
+		ok := a.valid(r.PostFormValue("user"), r.PostFormValue("password"))
+		a.metrics.login(ok)
+		if !ok {
+			slog.Warn("login failed", "forwarded_for", r.Header.Get("X-Forwarded-For"))
 			http.Redirect(w, r, loginPath+"?failed", http.StatusSeeOther)
 			return
 		}
+		slog.Info("login", "forwarded_for", r.Header.Get("X-Forwarded-For"))
 		http.SetCookie(w, &http.Cookie{
 			Name:     sessionCookie,
 			Value:    a.newSession(),

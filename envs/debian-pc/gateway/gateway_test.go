@@ -106,7 +106,7 @@ func testUpstreams(t *testing.T, up *url.URL) upstreams {
 // startGateway は、SSH の転送の入口を立てる
 func startGateway(t *testing.T, up *url.URL) *httptest.Server {
 	t.Helper()
-	gw := httptest.NewServer(newHandler(testUpstreams(t, up)))
+	gw := httptest.NewServer(newHandler(testUpstreams(t, up), newMetrics()))
 	t.Cleanup(gw.Close)
 	return gw
 }
@@ -114,7 +114,7 @@ func startGateway(t *testing.T, up *url.URL) *httptest.Server {
 // startTailnetGateway は、tailnet の入口を立てる
 func startTailnetGateway(t *testing.T, up *url.URL, password string) *httptest.Server {
 	t.Helper()
-	gw := httptest.NewServer(newTailnetHandler(testUpstreams(t, up), tailnetHost, password))
+	gw := httptest.NewServer(newTailnetHandler(testUpstreams(t, up), tailnetHost, password, newMetrics()))
 	t.Cleanup(gw.Close)
 	return gw
 }
@@ -519,10 +519,11 @@ func TestTailnetLogin(t *testing.T) {
 
 // セッションは 12 時間で切れる
 func TestTailnetSessionExpiry(t *testing.T) {
-	a := newTailnetAuth(tailnetHost, "agent", tailnetPassword)
+	m := newMetrics()
+	a := newTailnetAuth(tailnetHost, "agent", tailnetPassword, m)
 	now := time.Now()
 	a.now = func() time.Time { return now }
-	gw := httptest.NewServer(a.wrap(tailnetSites(testUpstreams(t, nil), tailnetHost)))
+	gw := httptest.NewServer(a.wrap(tailnetSites(testUpstreams(t, nil), tailnetHost, m)))
 	t.Cleanup(gw.Close)
 	token := newSession(t, gw)
 
@@ -571,7 +572,7 @@ func TestTailnetPortsInSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := screens(upstreams{})
+	entries := screens(upstreams{}, newMetrics())
 	got := []string{tailnetPorts[""]}
 	for _, m := range regexp.MustCompile(`data-host="(\w+)" data-port="(\d+)" data-path="([^"]*)"`).FindAllStringSubmatch(string(index), -1) {
 		if tailnetPorts[m[1]] != m[2] {
@@ -599,5 +600,85 @@ func TestTailnetPortsInSync(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("agent-env-tailnet-serve.sh のポート %v、tailnetPorts %v", got, want)
+	}
+}
+
+// 指標は、入口・画面・理由ごとに数え、内部用の入口で Prometheus のテキスト形式で返す
+func TestMetrics(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	down := &url.URL{Scheme: "http", Host: l.Addr().String()}
+	l.Close()
+	up := testUpstreams(t, nil)
+	up.llm = down
+
+	m := newMetrics()
+	gw := httptest.NewServer(newHandler(up, m))
+	t.Cleanup(gw.Close)
+	tn := httptest.NewServer(newTailnetHandler(up, tailnetHost, tailnetPassword, m))
+	t.Cleanup(tn.Close)
+	internal := httptest.NewServer(newInternalHandler(m))
+	t.Cleanup(internal.Close)
+
+	get(t, gw, "GET", "dash.agent-box.localhost", "/", nil)
+	get(t, gw, "GET", "dash.agent-box.localhost", "/", nil)
+	get(t, gw, "GET", "llm.agent-box.localhost", "/", nil)
+	get(t, gw, "GET", "evil.example", "/", nil)
+	get(t, gw, "GET", "dash.agent-box.localhost", "/", map[string]string{"X-Forwarded-Host": "dash.agent-box.localhost"})
+	get(t, gw, "POST", "dash.agent-box.localhost", "/", map[string]string{"Sec-Fetch-Site": "cross-site"})
+	login(t, tn, "agent", "wrong", nil)
+	get(t, tn, "GET", tailnetHost+":8444", "/", nil)
+	token := newSession(t, tn)
+	get(t, tn, "GET", tailnetHost+":8444", "/", withSession(token, nil))
+
+	res, body := get(t, internal, "GET", "127.0.0.1", "/metrics", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("got %d %q", res.StatusCode, body)
+	}
+	want := `# HELP agent_env_gateway_logins_total tailnet の入口のログインの数（結果ごと）
+# TYPE agent_env_gateway_logins_total counter
+agent_env_gateway_logins_total{result="failure"} 1
+agent_env_gateway_logins_total{result="success"} 1
+# HELP agent_env_gateway_proxy_errors_total 振り分け先のサービスに接続できなかった数（振り分け先ごと）
+# TYPE agent_env_gateway_proxy_errors_total counter
+agent_env_gateway_proxy_errors_total{upstream="llm"} 1
+# HELP agent_env_gateway_rejected_total 拒否したリクエストの数（入口・理由ごと）
+# TYPE agent_env_gateway_rejected_total counter
+agent_env_gateway_rejected_total{entry="ssh",reason="cross_origin"} 1
+agent_env_gateway_rejected_total{entry="ssh",reason="proxied"} 1
+agent_env_gateway_rejected_total{entry="ssh",reason="unknown_host"} 1
+agent_env_gateway_rejected_total{entry="tailnet",reason="unauthorized"} 1
+# HELP agent_env_gateway_requests_total 振り分けたリクエストの数（入口・画面ごと）
+# TYPE agent_env_gateway_requests_total counter
+agent_env_gateway_requests_total{entry="ssh",screen="dash"} 2
+agent_env_gateway_requests_total{entry="ssh",screen="llm"} 1
+agent_env_gateway_requests_total{entry="tailnet",screen="dash"} 1
+`
+	if body != want {
+		t.Errorf("got:\n%s\nwant:\n%s", body, want)
+	}
+}
+
+// 内部用の入口は、/metrics だけを、Host が 127.0.0.1 か localhost のときだけ返す
+func TestInternal(t *testing.T) {
+	internal := httptest.NewServer(newInternalHandler(newMetrics()))
+	t.Cleanup(internal.Close)
+	tests := []struct {
+		method, host, path string
+		wantCode           int
+	}{
+		{"GET", "127.0.0.1:8702", "/metrics", 200},
+		{"GET", "localhost:8702", "/metrics", 200},
+		{"GET", "evil.example:8702", "/metrics", 421}, // DNS リバインディング
+		{"GET", "agent-box.localhost", "/metrics", 421},
+		{"POST", "127.0.0.1:8702", "/metrics", 405},
+		{"GET", "127.0.0.1:8702", "/", 404},
+	}
+	for _, tt := range tests {
+		if res, body := get(t, internal, tt.method, tt.host, tt.path, nil); res.StatusCode != tt.wantCode {
+			t.Errorf("%s %s%s: got %d %q, want %d", tt.method, tt.host, tt.path, res.StatusCode, body, tt.wantCode)
+		}
 	}
 }

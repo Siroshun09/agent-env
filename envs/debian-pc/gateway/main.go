@@ -6,12 +6,15 @@
 //   - tailnet の入口（-tailnet-listen）: 外出先から、tailscale serve が tailnet（Tailscale）で受けた HTTPS を中継する。
 //     ログイン画面のほかは、どのリクエストにもログイン（Cookie）を求める。-tailnet-host を指定したときだけ待ち受ける。
 //
+// このほか、内部用の入口（-internal-listen）で、指標（/metrics）を返す。VictoriaMetrics が取りに来る。
+// ログは journald に出す（時刻は journald が付けるので出さない）。
+//
 // 外部のライブラリは使わない（標準ライブラリだけ）。
 package main
 
 import (
 	"flag"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -30,19 +33,37 @@ func main() {
 	addr := flag.String("listen", "127.0.0.1:8700", "SSH の転送の入口のアドレス")
 	tailnetAddr := flag.String("tailnet-listen", "127.0.0.1:8701", "tailnet の入口（tailscale serve の中継先）のアドレス")
 	tailnetHost := flag.String("tailnet-host", "", "tailnet でのこの PC のホスト名（例: agent-box.example.ts.net）。空なら tailnet の入口は待ち受けない")
+	internalAddr := flag.String("internal-listen", "127.0.0.1:8702", "内部用の入口（指標）のアドレス")
 	flag.Parse()
 
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: dropTime})))
+	m := newMetrics()
 	errc := make(chan error)
-	go func() { errc <- serve(*addr, newHandler(defaultUpstreams)) }()
+	go func() { errc <- serve(*addr, newHandler(defaultUpstreams, m)) }()
+	go func() { errc <- serve(*internalAddr, newInternalHandler(m)) }()
 	if *tailnetHost != "" {
 		// ログインのパスワード（ブラウザの端末と同じ）。コマンドラインに出さないよう、環境変数で受け取る
 		password := os.Getenv("TERMINAL_PASSWORD")
 		if password == "" {
-			log.Fatal("-tailnet-host を使うには、環境変数 TERMINAL_PASSWORD が必要です")
+			fatal("-tailnet-host を使うには、環境変数 TERMINAL_PASSWORD が必要です")
 		}
-		go func() { errc <- serve(*tailnetAddr, newTailnetHandler(defaultUpstreams, *tailnetHost, password)) }()
+		go func() { errc <- serve(*tailnetAddr, newTailnetHandler(defaultUpstreams, *tailnetHost, password, m)) }()
 	}
-	log.Fatal(<-errc)
+	fatal("stopped", "err", <-errc)
+}
+
+// fatal は、エラーをログに出して終了する
+func fatal(msg string, args ...any) {
+	slog.Error(msg, args...)
+	os.Exit(1)
+}
+
+// dropTime は、ログから時刻を除く（journald が付ける）
+func dropTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
 }
 
 func serve(addr string, h http.Handler) error {
@@ -53,6 +74,6 @@ func serve(addr string, h http.Handler) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
-	log.Printf("listening on %s", addr)
+	slog.Info("listening", "addr", addr)
 	return srv.ListenAndServe()
 }
