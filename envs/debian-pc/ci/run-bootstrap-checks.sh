@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Debian 13 コンテナで bootstrap を実行し、続けて指定した検査（check-<名前>.sh）を順に実行する。
-# 使い方: run-bootstrap-checks.sh <名前>...   名前: tools github services egress apply
+# 使い方: run-bootstrap-checks.sh <名前>...   名前: tools github egress monitoring gateway llm apply
 # 検査ごとに別のコンテナを使うので、CI では検査をジョブに分けて並列に実行できる（.github/workflows/env-debian-pc.yml）。
 # docker デーモンが必要。NET_ADMIN は、LAN への通信を止めるファイアウォール（nftables）を読み込んで確かめるため（コンテナの中だけに効く）
 set -euo pipefail

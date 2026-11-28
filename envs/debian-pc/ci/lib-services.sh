@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# 監視のサービスを、systemd の代わりにユニットの ExecStart で起動して調べるための関数（check-monitoring.sh などが source する）。
+
+# mon_init: 起動に必要なファイルを /tmp/mon に用意する（%S と %d の置き換え先と、VictoriaMetrics の設定）。
+# VictoriaMetrics の設定は、取得の間隔だけを 30 秒から 2 秒に短くしたものを使う（最初の取得までの待ちを短くするため）
+mon_init() {
+  mkdir -p /tmp/mon/state /tmp/mon/cred
+  cp /etc/agent-env/monitoring-admin.key /tmp/mon/cred/admin-key
+  sed 's/^  scrape_interval: 30s$/  scrape_interval: 2s/' /etc/agent-env/monitoring/scrape.yml > /tmp/mon/scrape.yml
+  grep -qx '  scrape_interval: 2s' /tmp/mon/scrape.yml
+  chown -R nobody /tmp/mon
+}
+
+# run_unit <ユニット名>: ユニットの ExecStart をそのまま nobody で、バックグラウンドで実行する（%S と %d は一時ディレクトリに置き換える）
+run_unit() {
+  local cmd
+  cmd="$(sed -n '/^ExecStart=/,/[^\\]$/p' "/etc/systemd/system/$1" | sed -e 's/^ExecStart=//' -e 's/\\$//' | tr '\n' ' ')"
+  cmd="${cmd//%S/\/tmp\/mon\/state}"
+  cmd="${cmd//%d/\/tmp\/mon\/cred}"
+  cmd="${cmd//\/etc\/agent-env\/monitoring\/scrape.yml/\/tmp\/mon\/scrape.yml}"
+  (setpriv --reuid=nobody --regid=nogroup --clear-groups bash -c "exec ${cmd}" > "/tmp/mon/$1.log" 2>&1 &)
+}
+
+# wait_url <URL>...: どの URL も応答するまで、最大 30 秒ずつ待つ。応答しなければ、サービスのログを表示して失敗する
+wait_url() {
+  local url
+  for url in "$@"; do
+    for _ in $(seq 30); do curl -sf -o /dev/null "${url}" && break; sleep 1; done
+    curl -sf -o /dev/null "${url}" || { tail -n 20 /tmp/mon/*.log; return 1; }
+  done
+}
+
+# vm_query <問い合わせ> <含むべき文字列>: VictoriaMetrics への問い合わせの結果に、文字列が含まれること
+vm_query() { local r; r="$(curl -s http://127.0.0.1:8428/api/v1/query --data-urlencode "query=$1")"; grep -qF -- "$2" <<< "${r}"; }
+
+# vl_query <問い合わせ> <含むべき文字列>: VictoriaLogs への問い合わせの結果に、文字列が含まれること
+vl_query() { local r; r="$(curl -s http://127.0.0.1:9428/select/logsql/query --data-urlencode "query=$1")"; grep -qF -- "$2" <<< "${r}"; }
+
+# wait_query <vm_query|vl_query> <問い合わせ> <含むべき文字列> [最大の秒数]: 結果に含まれるまで待ち、含まれなければ失敗する
+wait_query() {
+  local fn="$1" q="$2" want="$3" n="${4:-60}"
+  for _ in $(seq "${n}"); do "${fn}" "${q}" "${want}" && return 0; sleep 1; done
+  "${fn}" "${q}" "${want}"
+}
