@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # 監視のサービス（VictoriaMetrics・VictoriaLogs・node_exporter）を、ユニットの ExecStart で起動する。以降の検査（monitoring・gateway・llm）が共有する。
 # bootstrap 済みの Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
-# terminal.env は bootstrap が作るので、shellcheck からは見えない
-# shellcheck disable=SC1091
+# mon_units は lib-services.sh が定義する（shellcheck は動的な source を追えない）
+# shellcheck disable=SC2154
 set -euo pipefail
+# shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib-services.sh"
 
 mon_init

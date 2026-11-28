@@ -4,6 +4,7 @@
 # terminal.env は bootstrap が作るので、shellcheck からは見えない
 # shellcheck disable=SC1091
 set -euo pipefail
+# shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/lib-services.sh"
 
 cmd="$(sed -n 's/^ExecStart=//p' /etc/systemd/system/agent-env-gateway.service)"
