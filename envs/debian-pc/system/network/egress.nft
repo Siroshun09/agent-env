@@ -1,0 +1,51 @@
+#!/usr/sbin/nft -f
+# エージェント（agent）とローカル LLM（llama）から、LAN と tailnet の機器への通信を止める。
+# bootstrap.sh が /etc/agent-env/egress.nft に配置し、agent-env-egress.service が読み込む。
+# 悪意のある依存パッケージやプロンプトインジェクションで、この PC の外の機器（ルーター、NAS、ほかの PC など）を
+# 狙われないようにする。インターネットとこの PC の中（127.0.0.0/8 と ::1。ローカル LLM や監視）への通信は止めない。
+# 名前解決（53 番）だけは、LAN のルーターや Tailscale の DNS（100.100.100.100）を使うことがあるので許可する。
+# 送信元のユーザーで判断するので、rootless podman のコンテナ（pasta が agent として通信する）にも効く。
+# ほかのファイアウォール（Tailscale が作るものなど）を消さないように、自分のテーブルだけを作り直す
+
+table inet agent_env_egress
+delete table inet agent_env_egress
+
+table inet agent_env_egress {
+	set lan4 {
+		type ipv4_addr
+		flags interval
+		elements = {
+			10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, # プライベートアドレス
+			100.64.0.0/10,                              # CGNAT（tailnet の機器もここ）
+			169.254.0.0/16,                             # リンクローカル（クラウドのメタデータなど）
+		}
+	}
+
+	set lan6 {
+		type ipv6_addr
+		flags interval
+		elements = {
+			fc00::/7,  # ユニークローカル（tailnet の機器もここ）
+			fe80::/10, # リンクローカル
+		}
+	}
+
+	# ソケットを持つ agent と llama の通信だけを調べる。カーネルが作る応答（RST、ICMP、TIME_WAIT の ACK など）は
+	# ソケットのユーザーがわからないので、否定（!=）で書くとすべて止めてしまう。必ず「一致したら調べる」形にする
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid { "agent", "llama" } jump agent
+	}
+
+	chain agent {
+		meta l4proto { tcp, udp } th dport 53 return
+		# 止めた通信を記録する（journalctl -k -g agent-env-egress。多いときは間引く）
+		ip daddr @lan4 limit rate 10/minute log prefix "agent-env-egress: "
+		ip6 daddr @lan6 limit rate 10/minute log prefix "agent-env-egress: "
+		# TCP は RST で拒否する（接続はすぐ失敗する）。ほかは ICMP で拒否する
+		ip daddr @lan4 meta l4proto tcp counter reject with tcp reset
+		ip6 daddr @lan6 meta l4proto tcp counter reject with tcp reset
+		ip daddr @lan4 counter reject
+		ip6 daddr @lan6 counter reject
+	}
+}

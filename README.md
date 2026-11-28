@@ -19,6 +19,7 @@
 - PC は使い捨てにし、状態はリポジトリと外部に置きます。作り直すときは ISO から再インストールするだけです。
 - 人間用ユーザーとエージェント用ユーザーを分け、エージェントには sudo 権限を与えません。
 - エージェントのツールの設定のうち、エージェント自身に変えられたくないもの（Codex のサンドボックスの権限など）は、root 所有の管理者用の設定に置きます。管理者用の設定は、ユーザーやプロジェクトの設定より優先されます。
+- エージェント（`agent`）とローカル LLM（`llama`）からは、LAN と tailnet の機器（ルーター、NAS、Mac など）に接続できません（`envs/debian-pc/system/network/egress.nft` の nftables）。PC が乗っ取られても、ほかの機器に被害を広げないためです。インターネット、PC の中（127.0.0.1）、名前解決（53 番）は使えます。止めた通信は `journalctl -k -g agent-env-egress` で確認でき、LAN の機器を使わせたいときは egress.nft に例外を足します。
 - 秘密情報はリポジトリに入れません。ISO にはパスワードのハッシュ、SSH 公開鍵、MOK の登録用のパスワード（インストール直後に 1 回だけ使う数字 8 桁）が入るため、CI でも ISO は公開しません。
 
 ## 構成
@@ -178,7 +179,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 - llama-server はルーターモードで動き、リクエストの `"model"` で指定されたモデルを必要になった時点で読み込みます（同時に 2 つまで）。初回の呼び出しは読み込みの分だけ遅くなります。
 - Codex からは `codex -c model_provider=llama-cpp -m qwen3.6-35b-a3b` で使えます（Responses API で接続します）。`claude -p` のように一度だけ依頼して応答だけを見るときは `local-llm "…"` を使います（`cat file | local-llm "要約して"` のように標準入力も、`-i` で画像も渡せます）。`local-llm` は既定では Codex を通さずに API を直接呼ぶので、余計な指示が入らず、LLM がコマンドを実行することもありません（扱うデータに紛れた指示に従っても、文章を返すことしかできません）。`-a` を付けると、Codex を読み取り専用のサンドボックスで使い、LLM 自身がファイルを読んだりコマンド（`rg`、`git log` など）を実行したりして調べます（書き込みと通信はできません）。思考は llama-server の既定のまま（有効、上限なし）です。スクリプトなどからは `http://127.0.0.1:8080/v1` を直接呼び、`"model"` にモデル名を指定します。
 - Mac からは、`ssh -N agent-box` を実行したまま http://llm.agent-box.localhost を開くとチャット画面を使えます。
-- Claude Code と Codex には、ローカル LLM を使う場面を指示しています（`envs/debian-pc/system/agents/instructions.md`）。外に出したくないデータの処理、大量のテキストの下処理、意味での検索などで使い、コードの設計や実装など品質が重要な作業には使いません。Claude Code は管理者用の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）として、Codex は管理者用の設定の `developer_instructions` として読みます。
+- Claude Code と Codex には、ローカル LLM を使う場面を指示しています（`envs/debian-pc/system/agents/instructions.md`）。外に出したくないデータの処理、大量のテキストの下処理、意味での検索などで使い、コードの設計や実装など品質が重要な作業には使いません。ローカル LLM が動いていないときは、外に出したくないデータを自分で読まずに止まり、ユーザーに伝えるよう指示しています（指示なので強制ではありません）。Claude Code は管理者用の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）として、Codex は管理者用の設定の `developer_instructions` として読みます。
   - 文章の処理には `local-llm` コマンドを使うよう指示しています。この指示は毎回のリクエストに含まれるので短くしています。画像、埋め込み、入力の上限などの詳細（`agents/local-llm.md`、PC では `/etc/agent-env/local-llm.md`）は、必要なときにエージェントが読みます。
 - モデルを追加・削除するときは、`tools.conf` の `LLAMA_FILES`、`system/llama-models.ini` を書き換えます。`tools.conf` から消したファイルは、次の bootstrap で消えます。モデルは / （128GB）に置くので、合計サイズに注意してください。
 - llama.cpp は毎日リリースされるので、Renovate の更新 PR は週 1 回です。バージョンと SHA256（GitHub がリリースの添付ファイルごとに公開している値）を一緒に更新します。

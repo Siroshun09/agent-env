@@ -1,0 +1,18 @@
+# agent と llama から LAN・tailnet への通信を止めるファイアウォール（egress.nft）を、ネットワークが使えるようになる前に読み込む。
+# bootstrap.sh が /etc/systemd/system/ に配置する。
+# Debian の nftables.service（/etc/nftables.conf）は使わない。既存のルールをすべて消すので、Tailscale のものも消えるため。
+# 読み込み直し（reload）は、テーブルを 1 回で入れ替える（止めている時間がない）。止めても（stop）ルールは残る
+[Unit]
+Description=agent-env: block agent and llama egress to LAN and tailnet
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/agent-env/egress.nft
+ExecReload=/usr/sbin/nft -f /etc/agent-env/egress.nft
+
+[Install]
+WantedBy=sysinit.target
