@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"embed"
 	"log"
 	"net"
@@ -65,7 +64,7 @@ func screens(up upstreams) map[string]http.Handler {
 
 // newHandler は、SSH の転送で届くリクエスト（http://<名前>.agent-box.localhost）を、ホスト名で振り分けるハンドラーを返す。
 // ホスト名ごとに別のオリジンになるので、ある画面の不具合（XSS など）が、ほかの画面（端末など）に及ばない。
-// SSH の認証を通ったリクエストなので、Basic 認証は求めない
+// SSH の認証を通ったリクエストなので、ログインは求めない
 func newHandler(up upstreams) http.Handler {
 	sites := map[string]site{}
 	for name, h := range screens(up) {
@@ -80,14 +79,19 @@ func newHandler(up upstreams) http.Handler {
 
 // newTailnetHandler は、tailscale serve が中継するリクエスト（https://<host>:<ポート>）を、ポートで振り分けるハンドラーを返す。
 // tailscale serve で使えるホスト名は 1 台に 1 つなので、ポートで別のオリジンにする。
-// tailnet から届くリクエストには、ホスト名を確認する前に、必ず Basic 認証を求める。
-// tailscale serve は Host ヘッダーを確かめずに中継するので、Host を *.localhost にしても認証は省けない
+// tailnet から届くリクエストには、ホスト名を確認する前に、必ずログインを求める（ログイン画面を除く）。
+// tailscale serve は Host ヘッダーを確かめずに中継するので、Host を *.localhost にしてもログインは省けない
 func newTailnetHandler(up upstreams, host, password string) http.Handler {
+	return newTailnetAuth(host, "agent", password).wrap(tailnetSites(up, host))
+}
+
+// tailnetSites は、tailnet の入口の画面を、ポートで振り分けるハンドラーを返す
+func tailnetSites(up upstreams, host string) http.Handler {
 	sites := map[string]site{}
 	for name, h := range screens(up) {
 		sites[net.JoinHostPort(hostname(host), tailnetPorts[name])] = site{h, "https"}
 	}
-	return basicAuth(guard(sites), "agent", password)
+	return guard(sites)
 }
 
 // rejectProxied は、tailscale serve が中継したリクエスト（X-Forwarded-Host がある）を拒否する。
@@ -124,22 +128,6 @@ func guard(sites map[string]site) http.Handler {
 	})
 }
 
-// basicAuth は、Basic 認証に通ったリクエストだけを h に渡すハンドラーを返す。
-// Authorization ヘッダーはそのまま渡す（ブラウザの端末の ttyd も、同じユーザー名とパスワードで確認する）
-func basicAuth(h http.Handler, user, password string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, p, ok := r.BasicAuth()
-		// パスワードが空のときは誰も通さない。比較にかかる時間から、パスワードを推測されないようにする
-		if !ok || password == "" ||
-			subtle.ConstantTimeCompare([]byte(u), []byte(user))&subtle.ConstantTimeCompare([]byte(p), []byte(password)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="agent-box", charset="UTF-8"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
-}
-
 // lookup は Host ヘッダーに対応する画面を返す。*.localhost はポートを問わず（Mac で転送するポートは環境による）、
 // tailnet のホスト名はポートで画面を選ぶ（ポートが無ければ HTTPS の 443）
 func lookup(sites map[string]site, host string) (site, bool) {
@@ -147,12 +135,17 @@ func lookup(sites map[string]site, host string) (site, bool) {
 	if s, ok := sites[name]; ok {
 		return s, true
 	}
+	s, ok := sites[tailnetKey(host)]
+	return s, ok
+}
+
+// tailnetKey は Host ヘッダーを、tailnet の画面を選ぶキー（小文字のホスト名とポート。ポートが無ければ HTTPS の 443）にする
+func tailnetKey(host string) string {
 	port := "443"
 	if _, p, err := net.SplitHostPort(host); err == nil {
 		port = p
 	}
-	s, ok := sites[net.JoinHostPort(name, port)]
-	return s, ok
+	return net.JoinHostPort(hostname(host), port)
 }
 
 // hostname は Host ヘッダーからポートを除き、小文字にする

@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- tailnet から開くときのログイン画面（https://<この PC>.<tailnet>.ts.net/login）。ユーザー名とパスワードはブラウザの端末と同じ -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-box</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --link: #0969da; --error: #d1242f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --link: #4493f8; --error: #f85149; }
+  }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--fg);
+    font: 15px/1.6 system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+  main { max-width: 360px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  label { display: block; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  input { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 16px; }
+  button { width: 100%; padding: 8px; border: 0; border-radius: 6px; background: var(--link); color: #fff; font-size: 16px; }
+  #failed { color: var(--error); }
+</style>
+</head>
+<body>
+<main>
+  <h1>agent-box</h1>
+  <p id="failed" hidden>ユーザー名かパスワードが違います</p>
+  <form method="post" action="/login">
+    <label>ユーザー名<input name="user" autocomplete="username" value="agent" required></label>
+    <label>パスワード<input name="password" type="password" autocomplete="current-password" required autofocus></label>
+    <button>ログイン</button>
+  </form>
+</main>
+<script>
+  document.getElementById("failed").hidden = location.search !== "?failed";
+</script>
+</body>
+</html>

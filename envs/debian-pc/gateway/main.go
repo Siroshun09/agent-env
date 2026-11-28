@@ -2,9 +2,9 @@
 //
 // 入口は 2 つあり、どちらの入口で受けたかで認証を決める（Host ヘッダーは送る側が自由に決められるので、認証の判断には使わない）。
 //   - SSH の転送の入口（-listen）: Mac からの SSH の転送を 1 本にまとめ、ホスト名で PC 内のサービスに振り分ける。
-//     SSH の認証を通っているので、Basic 認証は求めない。
+//     SSH の認証を通っているので、ログインは求めない。
 //   - tailnet の入口（-tailnet-listen）: 外出先から、tailscale serve が tailnet（Tailscale）で受けた HTTPS を中継する。
-//     どのリクエストにも Basic 認証を求める。-tailnet-host を指定したときだけ待ち受ける。
+//     ログイン画面のほかは、どのリクエストにもログイン（Cookie）を求める。-tailnet-host を指定したときだけ待ち受ける。
 //
 // 外部のライブラリは使わない（標準ライブラリだけ）。
 package main
@@ -35,7 +35,7 @@ func main() {
 	errc := make(chan error)
 	go func() { errc <- serve(*addr, newHandler(defaultUpstreams)) }()
 	if *tailnetHost != "" {
-		// Basic 認証のパスワード（ブラウザの端末と同じ）。コマンドラインに出さないよう、環境変数で受け取る
+		// ログインのパスワード（ブラウザの端末と同じ）。コマンドラインに出さないよう、環境変数で受け取る
 		password := os.Getenv("TERMINAL_PASSWORD")
 		if password == "" {
 			log.Fatal("-tailnet-host を使うには、環境変数 TERMINAL_PASSWORD が必要です")

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -33,13 +34,38 @@ func isTailnet(host string) bool {
 	return strings.Contains(host, ".ts.net")
 }
 
-// withTailnetAuth は、header に正しい Basic 認証を加えて返す
-func withTailnetAuth(header map[string]string) map[string]string {
-	h := basic("agent", tailnetPassword)
+// withSession は、header にセッションの Cookie を加えて返す
+func withSession(token string, header map[string]string) map[string]string {
+	h := map[string]string{"Cookie": sessionCookie + "=" + token}
 	for k, v := range header {
 		h[k] = v
 	}
 	return h
+}
+
+// login は、tailnet の入口のログイン画面に、ユーザー名とパスワードを送る
+func login(t *testing.T, gw *httptest.Server, user, password string, header map[string]string) *http.Response {
+	t.Helper()
+	form := url.Values{"user": {user}, "password": {password}}
+	header = maps.Clone(header)
+	if header == nil {
+		header = map[string]string{}
+	}
+	header["Content-Type"] = "application/x-www-form-urlencoded"
+	res, _ := do(t, gw, "POST", tailnetHost, loginPath, strings.NewReader(form.Encode()), header)
+	return res
+}
+
+// newSession は、tailnet の入口にログインし、セッションの Cookie の値を返す
+func newSession(t *testing.T, gw *httptest.Server) string {
+	t.Helper()
+	for _, c := range login(t, gw, "agent", tailnetPassword, nil).Cookies() {
+		if c.Name == sessionCookie {
+			return c.Value
+		}
+	}
+	t.Fatal("ログインできません")
+	return ""
 }
 
 // startUpstream は handler で応答するサーバーを立て、その URL を返す
@@ -58,8 +84,8 @@ func startUpstream(t *testing.T, handler http.HandlerFunc) *url.URL {
 func echo(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		fmt.Fprintf(w, "%s host=%s path=%s query=%s auth=%s xff=%s",
-			name, r.Host, r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), r.Header.Get("X-Forwarded-For"))
+		fmt.Fprintf(w, "%s host=%s path=%s query=%s cookie=%s auth=%s xff=%s",
+			name, r.Host, r.URL.Path, r.URL.RawQuery, r.Header.Get("Cookie"), r.Header.Get("Authorization"), r.Header.Get("X-Forwarded-For"))
 	}
 }
 
@@ -95,7 +121,13 @@ func startTailnetGateway(t *testing.T, up *url.URL, password string) *httptest.S
 
 func get(t *testing.T, gw *httptest.Server, method, host, path string, header map[string]string) (*http.Response, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, gw.URL+path, nil)
+	return do(t, gw, method, host, path, nil, header)
+}
+
+// do はリクエストを送り、応答と本文を返す。リダイレクトはたどらない
+func do(t *testing.T, gw *httptest.Server, method, host, path string, body io.Reader, header map[string]string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, gw.URL+path, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,20 +135,23 @@ func get(t *testing.T, gw *httptest.Server, method, host, path string, header ma
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
-	res, err := gw.Client().Do(req)
+	client := *gw.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
+	b, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res, string(body)
+	return res, string(b)
 }
 
 func TestRouting(t *testing.T) {
 	local, tn := startGateway(t, nil), startTailnetGateway(t, nil, tailnetPassword)
+	token := newSession(t, tn)
 	tests := []struct {
 		method, host, path string
 		wantCode           int
@@ -142,7 +177,7 @@ func TestRouting(t *testing.T) {
 		{"GET", "term.agent-box.localhost.evil.example:8700", "/", 421, ""},
 		{"GET", "127.0.0.1:8700", "/", 421, ""},
 		{"GET", "", "/", 421, ""},
-		// tailnet の入口（tailscale serve から、正しい認証付き）。画面はポートで選ぶ
+		// tailnet の入口（tailscale serve から、ログイン済み）。画面はポートで選ぶ
 		{"GET", "agent-box.example.ts.net", "/", 200, "<title>agent-box</title>"},
 		{"GET", "AGENT-BOX.example.ts.net:443", "/", 200, "<title>agent-box</title>"},
 		{"GET", "agent-box.example.ts.net:8443", "/ws", 200, "term host=agent-box.example.ts.net:8443 path=/ws"},
@@ -158,7 +193,7 @@ func TestRouting(t *testing.T) {
 		t.Run(tt.method+" "+tt.host+tt.path, func(t *testing.T) {
 			gw, header := local, map[string]string(nil)
 			if isTailnet(tt.host) {
-				gw, header = tn, withTailnetAuth(nil)
+				gw, header = tn, withSession(token, nil)
 			}
 			res, body := get(t, gw, tt.method, tt.host, tt.path, header)
 			if res.StatusCode != tt.wantCode || !strings.Contains(body, tt.wantBody) {
@@ -194,6 +229,7 @@ func TestHeaders(t *testing.T) {
 
 func TestCrossOrigin(t *testing.T) {
 	local, tn := startGateway(t, nil), startTailnetGateway(t, nil, tailnetPassword)
+	token := newSession(t, tn)
 	tests := []struct {
 		name         string
 		method, host string
@@ -243,7 +279,7 @@ func TestCrossOrigin(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			gw, header := local, tt.header
 			if isTailnet(tt.host) {
-				gw, header = tn, withTailnetAuth(tt.header)
+				gw, header = tn, withSession(token, tt.header)
 			}
 			if res, body := get(t, gw, tt.method, tt.host, "/x", header); res.StatusCode != tt.wantCode {
 				t.Errorf("got %d %q, want %d", res.StatusCode, body, tt.wantCode)
@@ -362,54 +398,131 @@ func TestWebSocket(t *testing.T) {
 	})
 }
 
-// tailnet の入口では、Host ヘッダーに関係なく、どのリクエストにも Basic 認証を求める
+// tailnet の入口では、Host ヘッダーに関係なく、ログイン画面のほかは、どのリクエストにもログインを求める
 func TestTailnetAuth(t *testing.T) {
 	gw := startTailnetGateway(t, nil, tailnetPassword)
+	token := newSession(t, gw)
+	navigate := map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
 	tests := []struct {
 		name     string
 		host     string
+		path     string
 		header   map[string]string
 		wantCode int
 	}{
-		{"認証なし（一覧）", "agent-box.example.ts.net", nil, 401},
-		{"認証なし（指標）", "agent-box.example.ts.net:8446", nil, 401},
-		{"パスワードが違う", "agent-box.example.ts.net:8446", basic("agent", "wrong"), 401},
-		{"ユーザー名が違う", "agent-box.example.ts.net:8446", basic("owner", tailnetPassword), 401},
-		{"Basic 以外の認証", "agent-box.example.ts.net:8446", map[string]string{"Authorization": "Bearer " + tailnetPassword}, 401},
-		{"正しい認証", "agent-box.example.ts.net:8446", basic("agent", tailnetPassword), 200},
-		// tailscale serve は Host ヘッダーを確かめずに中継するので、*.localhost や知らないホスト名でも認証を求める
-		{"Host が *.localhost（認証なし）", "metrics.agent-box.localhost:8700", nil, 401},
-		{"Host が *.localhost（ポートなし、認証なし）", "metrics.agent-box.localhost", nil, 401},
-		{"Host が *.localhost（正しい認証）", "metrics.agent-box.localhost", basic("agent", tailnetPassword), 421},
-		{"Host が空（認証なし）", "", nil, 401},
-		{"知らないホスト名（認証なし）", "evil.example", nil, 401},
+		{"ログインなし（一覧）", "agent-box.example.ts.net", "/", nil, 401},
+		{"ログインなし（指標）", "agent-box.example.ts.net:8446", "/vmui/", nil, 401},
+		{"ログインなし（画面を開く）", "agent-box.example.ts.net:8446", "/vmui/", navigate, 303},
+		{"ログイン済み", "agent-box.example.ts.net:8446", "/vmui/", withSession(token, nil), 200},
+		{"知らないセッション", "agent-box.example.ts.net:8446", "/vmui/", withSession("x"+token, nil), 401},
+		{"Cookie の名前が違う", "agent-box.example.ts.net:8446", "/vmui/", map[string]string{"Cookie": "agent-box-session=" + token}, 401},
+		// Basic 認証では開けない（端末の ttyd が確認するもので、ゲートウェイのログインではない）
+		{"Basic 認証", "agent-box.example.ts.net:8446", "/vmui/", basic("agent", tailnetPassword), 401},
+		// ログイン画面は、一覧のページのオリジンでだけ開ける
+		{"ログイン画面", "agent-box.example.ts.net", loginPath, nil, 200},
+		{"ログイン画面（443 を明示）", "agent-box.example.ts.net:443", loginPath, nil, 200},
+		{"ほかのポートのログイン画面", "agent-box.example.ts.net:8446", loginPath, nil, 401},
+		{"*.localhost のログイン画面", "agent-box.localhost", loginPath, nil, 401},
+		// tailscale serve は Host ヘッダーを確かめずに中継するので、*.localhost や知らないホスト名でもログインを求める
+		{"Host が *.localhost（ログインなし）", "metrics.agent-box.localhost:8700", "/vmui/", nil, 401},
+		{"Host が *.localhost（ポートなし、ログインなし）", "metrics.agent-box.localhost", "/vmui/", nil, 401},
+		{"Host が *.localhost（ログイン済み）", "metrics.agent-box.localhost", "/vmui/", withSession(token, nil), 421},
+		{"Host が空（ログインなし）", "", "/vmui/", nil, 401},
+		{"知らないホスト名（ログインなし）", "evil.example", "/vmui/", nil, 401},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res, body := get(t, gw, "GET", tt.host, "/vmui/", tt.header)
+			res, body := get(t, gw, "GET", tt.host, tt.path, tt.header)
 			if res.StatusCode != tt.wantCode {
 				t.Errorf("got %d %q, want %d", res.StatusCode, body, tt.wantCode)
 			}
-			if tt.wantCode == http.StatusUnauthorized && !strings.HasPrefix(res.Header.Get("WWW-Authenticate"), "Basic ") {
-				t.Errorf("WWW-Authenticate = %q", res.Header.Get("WWW-Authenticate"))
+			// ログインしていない画面を開くと、一覧のページのログイン画面に移る
+			if tt.wantCode == http.StatusSeeOther {
+				if got, want := res.Header.Get("Location"), "https://agent-box.example.ts.net/login"; got != want {
+					t.Errorf("Location = %q, want %q", got, want)
+				}
 			}
 		})
 	}
 
-	// 端末（ttyd）には Authorization がそのまま届く（ttyd も同じパスワードで確認する）
-	_, body := get(t, gw, "GET", "agent-box.example.ts.net:8443", "/", basic("agent", tailnetPassword))
-	if want := "auth=Basic " + base64.StdEncoding.EncodeToString([]byte("agent:"+tailnetPassword)); !strings.Contains(body, want) {
+	// 振り分け先には、セッションの Cookie を渡さない。ほかの Cookie と、端末（ttyd）の Basic 認証はそのまま届く
+	header := withSession(token, basic("agent", tailnetPassword))
+	header["Cookie"] += "; other=1"
+	_, body := get(t, gw, "GET", "agent-box.example.ts.net:8443", "/", header)
+	if want := "cookie=other=1 auth=Basic " + base64.StdEncoding.EncodeToString([]byte("agent:"+tailnetPassword)); !strings.Contains(body, want) {
 		t.Errorf("upstream got %q", body)
 	}
 }
 
-// パスワードが空なら、tailnet の入口は誰も通さない
+func TestTailnetLogin(t *testing.T) {
+	gw := startTailnetGateway(t, nil, tailnetPassword)
+
+	t.Run("正しいパスワード", func(t *testing.T) {
+		res := login(t, gw, "agent", tailnetPassword, map[string]string{"Origin": "https://agent-box.example.ts.net", "Sec-Fetch-Site": "same-origin"})
+		if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/" {
+			t.Fatalf("got %d %q", res.StatusCode, res.Header.Get("Location"))
+		}
+		cookies := res.Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("cookies = %v", cookies)
+		}
+		c := cookies[0]
+		if c.Name != sessionCookie || len(c.Value) < 26 || c.Path != "/" || c.Domain != "" || c.MaxAge != 12*60*60 ||
+			!c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+			t.Errorf("cookie = %+v", c)
+		}
+		// ログインするたびに別の値になる
+		if other := newSession(t, gw); other == c.Value {
+			t.Error("同じセッション")
+		}
+	})
+	for _, tt := range []struct {
+		name, user, password string
+		header               map[string]string
+		wantCode             int
+	}{
+		{"パスワードが違う", "agent", "wrong", nil, 303},
+		{"パスワードが空", "agent", "", nil, 303},
+		{"ユーザー名が違う", "owner", tailnetPassword, nil, 303},
+		{"別のサイトからの送信", "agent", tailnetPassword, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, 403},
+		{"ほかの画面（ポート違い）からの送信", "agent", tailnetPassword, map[string]string{"Origin": "https://agent-box.example.ts.net:8446", "Sec-Fetch-Site": "same-site"}, 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			res := login(t, gw, tt.user, tt.password, tt.header)
+			if res.StatusCode != tt.wantCode || len(res.Cookies()) != 0 {
+				t.Errorf("got %d, cookies %v, want %d without cookies", res.StatusCode, res.Cookies(), tt.wantCode)
+			}
+			if tt.wantCode == http.StatusSeeOther && res.Header.Get("Location") != "/login?failed" {
+				t.Errorf("Location = %q", res.Header.Get("Location"))
+			}
+		})
+	}
+}
+
+// セッションは 12 時間で切れる
+func TestTailnetSessionExpiry(t *testing.T) {
+	a := newTailnetAuth(tailnetHost, "agent", tailnetPassword)
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	gw := httptest.NewServer(a.wrap(tailnetSites(testUpstreams(t, nil), tailnetHost)))
+	t.Cleanup(gw.Close)
+	token := newSession(t, gw)
+
+	now = now.Add(sessionTTL - time.Second)
+	if res, _ := get(t, gw, "GET", tailnetHost, "/", withSession(token, nil)); res.StatusCode != http.StatusOK {
+		t.Errorf("期限の前: got %d, want 200", res.StatusCode)
+	}
+	now = now.Add(time.Second)
+	if res, _ := get(t, gw, "GET", tailnetHost, "/", withSession(token, nil)); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("期限: got %d, want 401", res.StatusCode)
+	}
+}
+
+// パスワードが空なら、tailnet の入口は誰もログインできない
 func TestTailnetEmptyPassword(t *testing.T) {
 	gw := startTailnetGateway(t, nil, "")
-	for _, header := range []map[string]string{nil, basic("agent", "")} {
-		if res, _ := get(t, gw, "GET", tailnetHost, "/", header); res.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%v: got %d, want 401", header, res.StatusCode)
-		}
+	if res := login(t, gw, "agent", "", nil); res.StatusCode != http.StatusSeeOther || len(res.Cookies()) != 0 {
+		t.Errorf("got %d, cookies %v", res.StatusCode, res.Cookies())
 	}
 }
 

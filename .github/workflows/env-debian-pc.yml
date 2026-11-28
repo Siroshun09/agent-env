@@ -316,13 +316,22 @@ jobs:
           test "$(gw_code agent-box.localhost:8700 /)" = 200
           test "$(gw_code dash.agent-box.localhost:8700 /)" = 200
           test "$(gw_code evil.example:8700 /)" = 421
-          # tailnet の入口（tailscale serve の中継先）: 画面をポートで選び、Host に関係なく、どのリクエストにも Basic 認証を求める
+          # tailnet の入口（tailscale serve の中継先）: 画面をポートで選び、Host に関係なく、ログイン画面のほかは、どのリクエストにもログインを求める
           tn_code() { local host="$1" path="$2"; shift 2; curl -s -o /dev/null -w '%{http_code}' -H "Host: ${host}" "$@" "http://127.0.0.1:8701${path}"; }
-          test "$(tn_code agent-box.example.ts.net / -u "agent:${TERMINAL_PASSWORD}")" = 200
-          test "$(tn_code agent-box.example.ts.net:8444 / -u "agent:${TERMINAL_PASSWORD}")" = 200
+          # tn_login <パスワード>: ログインし、セッションの Cookie の値を出力する（ログインできなければ空）
+          tn_login() { curl -s -o /dev/null -D - -H 'Host: agent-box.example.ts.net' --data-urlencode user=agent --data-urlencode "password=$1" \
+            http://127.0.0.1:8701/login | sed -n 's/^set-cookie: __Host-agent-box-session=\([^;]*\).*/\1/Ip'; }
+          test -z "$(tn_login wrong)"
+          session="$(tn_login "${TERMINAL_PASSWORD}")"
+          test -n "${session}"
+          tn_cookie="Cookie: __Host-agent-box-session=${session}"
+          test "$(tn_code agent-box.example.ts.net /login)" = 200
+          test "$(tn_code agent-box.example.ts.net / -H "${tn_cookie}")" = 200
+          test "$(tn_code agent-box.example.ts.net:8444 / -H "${tn_cookie}")" = 200
           test "$(tn_code agent-box.example.ts.net:8444 /)" = 401
-          test "$(tn_code agent-box.example.ts.net:8444 / -u agent:wrong)" = 401
-          test "$(tn_code agent-box.example.ts.net:9999 / -u "agent:${TERMINAL_PASSWORD}")" = 421
+          test "$(tn_code agent-box.example.ts.net:8444 / -u "agent:${TERMINAL_PASSWORD}")" = 401
+          test "$(tn_code agent-box.example.ts.net:8444 / -H 'Cookie: __Host-agent-box-session=wrong')" = 401
+          test "$(tn_code agent-box.example.ts.net:9999 / -H "${tn_cookie}")" = 421
           test "$(tn_code dash.agent-box.localhost:8700 /)" = 401
           # SSH の転送の入口は、tailnet のホスト名と、tailscale serve が中継したリクエストを拒否する
           test "$(gw_code agent-box.example.ts.net:8444 /)" = 421
@@ -405,7 +414,9 @@ jobs:
           # ゲートウェイ経由でも同じ（Basic 認証はそのまま届く）
           test "$(gw_code term.agent-box.localhost:8700 /)" = 401
           test "$(gw_code term.agent-box.localhost:8700 / -u "agent:${TERMINAL_PASSWORD}")" = 200
-          test "$(tn_code agent-box.example.ts.net:8443 / -u "agent:${TERMINAL_PASSWORD}")" = 200
+          # tailnet では、ログインに加えて、ttyd 自身もパスワードを求める
+          test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}")" = 401
+          test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}" -u "agent:${TERMINAL_PASSWORD}")" = 200
           # ビルドに使った Go を記録している（Go かソースが変わったときだけビルドし直すため）
           grep -q "^$(sed -n 's/^GO_SHA256=//p' /src/envs/debian-pc/tools.conf) " /usr/local/lib/agent-env/agent-env-gateway.stamp
 
