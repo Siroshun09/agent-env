@@ -112,6 +112,17 @@ h2:first-child { margin-top: 0; }
       {"name": "{{model}}", "expr": "sum by (model) (rate({__name__=~\"claude_code_cost_usage.*\"})) * 3600"}]},
     {"title": "Codex のリクエスト", "unit": "回/分", "series": [
       {"name": "{{model}}", "expr": "sum by (model) (rate(codex_api_request_total)) * 60"}]}
+  ]},
+  {"section": "ゲートウェイ", "panels": [
+    {"title": "リクエスト", "unit": "回/分", "series": [
+      {"name": "{{entry}} {{screen}}", "expr": "sum by (entry, screen) (rate(agent_env_gateway_requests_total)) * 60"}]},
+    {"title": "拒否", "unit": "回/分", "desc": "unauthorized はログインしていない画面からの問い合わせ", "series": [
+      {"name": "{{entry}} {{reason}}", "expr": "sum by (entry, reason) (rate(agent_env_gateway_rejected_total)) * 60"}]},
+    {"title": "tailnet のログイン", "unit": "回/時", "series": [
+      {"name": "成功", "expr": "sum(rate(agent_env_gateway_logins_total{result=\"success\"})) * 3600"},
+      {"name": "失敗", "expr": "sum(rate(agent_env_gateway_logins_total{result=\"failure\"})) * 3600"}]},
+    {"title": "サービスへの接続の失敗", "unit": "回/分", "series": [
+      {"name": "{{upstream}}", "expr": "sum by (upstream) (rate(agent_env_gateway_proxy_errors_total)) * 60"}]}
   ]}
 ]
 </script>
