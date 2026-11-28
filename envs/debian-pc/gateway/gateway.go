@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"embed"
 	"log"
 	"net"
@@ -37,11 +36,12 @@ type upstreams struct {
 // site は、1 つのオリジンで開く画面
 type site struct {
 	handler http.Handler
+	entry   string // 画面の入口のパス（別のオリジンのページから移動できるのはここだけ。web/index.html の data-path と合わせる）
 	scheme  string // オリジンのスキーム（ブラウザが送る Origin と比べる）
 }
 
-// screens は、画面の名前（"" は一覧のページ）ごとのハンドラーを返す
-func screens(up upstreams) map[string]http.Handler {
+// screens は、画面の名前（"" は一覧のページ）ごとの画面を返す（scheme は呼び出し側で決める）
+func screens(up upstreams) map[string]site {
 	metrics := newProxy(up.metrics)
 
 	index := http.NewServeMux()
@@ -53,41 +53,48 @@ func screens(up upstreams) map[string]http.Handler {
 	dash.Handle("GET /api/v1/query", metrics)
 	dash.Handle("GET /api/v1/query_range", metrics)
 
-	return map[string]http.Handler{
-		"":        index,
-		"dash":    dash,
-		"term":    newProxy(up.term),
-		"llm":     newProxy(up.llm),
-		"metrics": metrics,
-		"logs":    newProxy(up.logs),
+	return map[string]site{
+		"":        {handler: index, entry: "/"},
+		"dash":    {handler: dash, entry: "/"},
+		"term":    {handler: newProxy(up.term), entry: "/"},
+		"llm":     {handler: newProxy(up.llm), entry: "/"},
+		"metrics": {handler: metrics, entry: "/vmui/"},
+		"logs":    {handler: newProxy(up.logs), entry: "/select/vmui/"},
 	}
 }
 
 // newHandler は、SSH の転送で届くリクエスト（http://<名前>.agent-box.localhost）を、ホスト名で振り分けるハンドラーを返す。
 // ホスト名ごとに別のオリジンになるので、ある画面の不具合（XSS など）が、ほかの画面（端末など）に及ばない。
-// SSH の認証を通ったリクエストなので、Basic 認証は求めない
+// SSH の認証を通ったリクエストなので、ログインは求めない
 func newHandler(up upstreams) http.Handler {
 	sites := map[string]site{}
-	for name, h := range screens(up) {
+	for name, s := range screens(up) {
 		host := domain
 		if name != "" {
 			host = name + "." + domain
 		}
-		sites[host] = site{h, "http"}
+		s.scheme = "http"
+		sites[host] = s
 	}
 	return rejectProxied(guard(sites))
 }
 
 // newTailnetHandler は、tailscale serve が中継するリクエスト（https://<host>:<ポート>）を、ポートで振り分けるハンドラーを返す。
 // tailscale serve で使えるホスト名は 1 台に 1 つなので、ポートで別のオリジンにする。
-// tailnet から届くリクエストには、ホスト名を確認する前に、必ず Basic 認証を求める。
-// tailscale serve は Host ヘッダーを確かめずに中継するので、Host を *.localhost にしても認証は省けない
+// tailnet から届くリクエストには、ホスト名を確認する前に、必ずログインを求める（ログイン画面を除く）。
+// tailscale serve は Host ヘッダーを確かめずに中継するので、Host を *.localhost にしてもログインは省けない
 func newTailnetHandler(up upstreams, host, password string) http.Handler {
+	return newTailnetAuth(host, "agent", password).wrap(tailnetSites(up, host))
+}
+
+// tailnetSites は、tailnet の入口の画面を、ポートで振り分けるハンドラーを返す
+func tailnetSites(up upstreams, host string) http.Handler {
 	sites := map[string]site{}
-	for name, h := range screens(up) {
-		sites[net.JoinHostPort(hostname(host), tailnetPorts[name])] = site{h, "https"}
+	for name, s := range screens(up) {
+		s.scheme = "https"
+		sites[net.JoinHostPort(hostname(host), tailnetPorts[name])] = s
 	}
-	return basicAuth(guard(sites), "agent", password)
+	return guard(sites)
 }
 
 // rejectProxied は、tailscale serve が中継したリクエスト（X-Forwarded-Host がある）を拒否する。
@@ -105,7 +112,7 @@ func rejectProxied(h http.Handler) http.Handler {
 
 // guard は、次のリクエストを拒否してから、ホスト名に対応するハンドラーに渡す。
 //   - 知らないホスト名（DNS リバインディングで、外部のサイトから PC 内の画面を読まれないように）
-//   - 別のオリジンのページからのリクエスト（画面の移動は除く）
+//   - 別のオリジンのページからのリクエスト（画面の入口への移動は除く）
 func guard(sites map[string]site) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s, ok := lookup(sites, r.Host)
@@ -113,7 +120,7 @@ func guard(sites map[string]site) http.Handler {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}
-		if !allowed(r, s.scheme) {
+		if !allowed(r, s.scheme, s.entry) {
 			http.Error(w, "cross-origin request", http.StatusForbidden)
 			return
 		}
@@ -124,22 +131,6 @@ func guard(sites map[string]site) http.Handler {
 	})
 }
 
-// basicAuth は、Basic 認証に通ったリクエストだけを h に渡すハンドラーを返す。
-// Authorization ヘッダーはそのまま渡す（ブラウザの端末の ttyd も、同じユーザー名とパスワードで確認する）
-func basicAuth(h http.Handler, user, password string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, p, ok := r.BasicAuth()
-		// パスワードが空のときは誰も通さない。比較にかかる時間から、パスワードを推測されないようにする
-		if !ok || password == "" ||
-			subtle.ConstantTimeCompare([]byte(u), []byte(user))&subtle.ConstantTimeCompare([]byte(p), []byte(password)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="agent-box", charset="UTF-8"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
-}
-
 // lookup は Host ヘッダーに対応する画面を返す。*.localhost はポートを問わず（Mac で転送するポートは環境による）、
 // tailnet のホスト名はポートで画面を選ぶ（ポートが無ければ HTTPS の 443）
 func lookup(sites map[string]site, host string) (site, bool) {
@@ -147,12 +138,17 @@ func lookup(sites map[string]site, host string) (site, bool) {
 	if s, ok := sites[name]; ok {
 		return s, true
 	}
+	s, ok := sites[tailnetKey(host)]
+	return s, ok
+}
+
+// tailnetKey は Host ヘッダーを、tailnet の画面を選ぶキー（小文字のホスト名とポート。ポートが無ければ HTTPS の 443）にする
+func tailnetKey(host string) string {
 	port := "443"
 	if _, p, err := net.SplitHostPort(host); err == nil {
 		port = p
 	}
-	s, ok := sites[net.JoinHostPort(name, port)]
-	return s, ok
+	return net.JoinHostPort(hostname(host), port)
 }
 
 // hostname は Host ヘッダーからポートを除き、小文字にする
@@ -164,13 +160,20 @@ func hostname(host string) string {
 }
 
 // allowed は、リクエストが同じオリジン（スキームが scheme）のページから来たか、画面の移動なら true を返す。
+// 別のオリジンのページからの画面の移動は、画面の入口（パスが entry）にだけ許す。
 // ブラウザ以外（curl など）は Sec-Fetch-* も Origin も送らないので通す
-func allowed(r *http.Request, scheme string) bool {
+func allowed(r *http.Request, scheme, entry string) bool {
+	fetchSite := r.Header.Get("Sec-Fetch-Site")
 	if isNavigation(r) {
-		// 一覧のページから各画面へのリンクなど。表示するだけで何も変えない
-		return true
+		switch fetchSite {
+		case "", "same-origin", "none": // 画面の中のリンク、アドレスバー、ブックマークなど
+			return true
+		}
+		// 一覧のページから各画面へのリンクなど。入口のほかの URL（GET で何かを変える API など）は、
+		// ほかの画面（XSS など）や別のサイトのページから開かせない
+		return r.URL.Path == entry
 	}
-	switch r.Header.Get("Sec-Fetch-Site") {
+	switch fetchSite {
 	case "", "same-origin", "none":
 	default: // same-site（ほかの画面）、cross-site
 		return false
