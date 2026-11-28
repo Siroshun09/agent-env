@@ -172,8 +172,9 @@ start_job monitoring install_monitoring_bins
 start_job gateway build_gateway
 # コメント・空行を除いて packages.txt を読む
 mapfile -t PKGS < <(sed -e 's/#.*//' -e '/^\s*$/d' "${ENV_DIR}/packages.txt")
-# mise だけを先に入れ、言語ツールの導入を、残りのパッケージの導入と並行して進める
-apt-get install -y -q --no-install-recommends "${APT_OPTS[@]}" mise
+# mise と、mise のツールの動作に要るライブラリだけを先に入れ、言語ツールの導入を、残りのパッケージの導入と並行して進める
+# （Node.js は libatomic1 が無いと起動できない。mise はインストール後に node を実行して確かめる）
+apt-get install -y -q --no-install-recommends "${APT_OPTS[@]}" mise libatomic1
 
 log "エージェント用ユーザー: ${AGENT_USER}"
 if ! id "${AGENT_USER}" >/dev/null 2>&1; then
