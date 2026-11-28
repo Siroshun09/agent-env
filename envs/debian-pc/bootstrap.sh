@@ -9,7 +9,8 @@ set -euo pipefail
 ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_USER=agent
 
-log() { printf '\n==> %s\n' "$*"; }
+# 見出しに、bootstrap を始めてからの経過秒数を付ける（どの節に時間がかかっているかを見るため）
+log() { printf '\n==> %s [%d 秒]\n' "$*" "${SECONDS}"; }
 # 作るファイルの権限を、呼び出し元の umask に左右されないようにする
 umask 022
 [[ $EUID -eq 0 ]] || { echo "root で実行してください" >&2; exit 1; }
