@@ -3,6 +3,7 @@
 # 使い方:
 #   container.sh up              コンテナを起動し、bootstrap を実行する
 #   container.sh check <名前>... 検査（check-<名前>.sh）を順に実行する。コンテナの中で root として実行する
+# AGENT_ENV_FAST_DPKG=1 は、bootstrap.sh が dpkg の fsync を省く（コンテナなので電源断を気にしなくてよい）。
 # NET_ADMIN は、LAN への通信を止めるファイアウォール（nftables）を読み込んで確かめるため（コンテナの中だけに効く）
 set -euo pipefail
 
@@ -11,7 +12,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
 case "${1:-}" in
   up)
-    docker run -d --name "${NAME}" --cap-add NET_ADMIN -v "${repo_root}:/src:ro" debian:trixie sleep infinity > /dev/null
+    docker run -d --name "${NAME}" --cap-add NET_ADMIN -e AGENT_ENV_FAST_DPKG=1 -v "${repo_root}:/src:ro" debian:trixie sleep infinity > /dev/null
     docker exec "${NAME}" bash -euo pipefail -c '/src/envs/debian-pc/bootstrap.sh | tee /tmp/bootstrap.log'
     ;;
   check)
