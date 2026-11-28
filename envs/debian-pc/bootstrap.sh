@@ -186,12 +186,14 @@ ln -sfn "${LLAMA_CPP_VERSION}" /opt/llama.cpp/current
 # 古いバージョンを消す（動作中のサーバーは、再起動するまで古いファイルを使い続ける）
 find /opt/llama.cpp -mindepth 1 -maxdepth 1 -type d ! -name "${LLAMA_CPP_VERSION}" -exec rm -rf {} +
 
+# サーバーを動かすユーザー。GPU が無くても作る（LAN への通信を止めるファイアウォールが名前で指定するため）
+if ! id llama >/dev/null 2>&1; then
+  useradd --system --no-create-home --home-dir /var/lib/llama --shell /usr/sbin/nologin llama
+fi
+
 if has_nvidia_gpu; then
   # 配布バイナリが使う CUDA ランタイム（ドライバーと同じ NVIDIA のリポジトリから）
   apt-get install -y -q --no-install-recommends cuda-cudart-13-5 libcublas-13-5
-  if ! id llama >/dev/null 2>&1; then
-    useradd --system --no-create-home --home-dir /var/lib/llama --shell /usr/sbin/nologin llama
-  fi
   # モデルの置き場所は root 所有にする（llama ユーザーは読むだけ。llama-server が乗っ取られても、
   # root が書き込む場所にシンボリックリンクを置けないように）
   install -d -m 0755 -o root -g root /var/lib/llama /var/lib/llama/models
@@ -242,6 +244,18 @@ if has_nvidia_gpu; then
   fi
 else
   echo "NVIDIA の GPU が無いので、モデルとサーバーは入れません"
+fi
+
+log "agent と llama から LAN・tailnet への通信を止めるファイアウォール"
+# インターネットとこの PC の中への通信は止めない（system/network/egress.nft）。
+# ユーザーの名前で指定するので、agent と llama のユーザーを作った後に読み込む
+install -D -m 0644 "${ENV_DIR}/system/network/egress.nft" /etc/agent-env/egress.nft
+install -m 0644 "${ENV_DIR}/system/network/agent-env-egress.service" /etc/systemd/system/
+systemctl enable agent-env-egress.service
+if [[ -d /run/systemd/system ]]; then
+  systemctl daemon-reload
+  # 動作中なら、テーブルを 1 回で入れ替える（止めている時間がない）
+  systemctl reload-or-restart agent-env-egress.service
 fi
 
 log "監視（VictoriaMetrics、VictoriaLogs、node_exporter）"

@@ -99,7 +99,8 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/src:ro" debian:trixie bash -euo pipefail -c "$(cat <<'EOF'
+          # NET_ADMIN は、LAN への通信を止めるファイアウォール（nftables）を読み込んで確かめるため（コンテナの中だけに効く）
+          docker run --rm --cap-add NET_ADMIN -v "${GITHUB_WORKSPACE}:/src:ro" debian:trixie bash -euo pipefail -c "$(cat <<'EOF'
           /src/envs/debian-pc/bootstrap.sh
           # agent が ~/work を root 所有のディレクトリへのシンボリックリンクにしても、2 回目の bootstrap がそれを変えないこと
           su - agent -c 'rm -r ~/work && ln -s /var/lib ~/work'
@@ -408,6 +409,28 @@ jobs:
           test "$(su - agent -c 'timeout 30 local-llm -a hello < /dev/null')" = FAKE-ANSWER
           pkill -x node_exporter
           kill "$(cat /tmp/fake-llm.pid)"
+
+          # agent と llama から LAN・tailnet への通信を止めるファイアウォール。ユニットを検証し、ルールを読み込んで、
+          # agent と llama は LAN の宛先に接続できず（すぐ拒否される）、PC の中には接続でき、root は止めないことを確かめる
+          out="$(cd /etc/systemd/system && systemd-analyze verify agent-env-egress.service 2>&1)"
+          if [ -n "${out}" ]; then echo "${out}"; exit 1; fi
+          test -L /etc/systemd/system/sysinit.target.wants/agent-env-egress.service
+          nft -f /etc/agent-env/egress.nft
+          nft -f /etc/agent-env/egress.nft
+          for u in agent llama; do
+            for dst in 192.168.255.1 100.100.100.100; do
+              if runuser -u "${u}" -- timeout 5 bash -c "exec 3<>/dev/tcp/${dst}/80" 2> /tmp/egress.err; then exit 1; fi
+              grep -q "Connection refused" /tmp/egress.err
+            done
+          done
+          # root はつながるか、応答が無くて時間切れになる（CI の環境しだい）
+          timeout 5 bash -c "exec 3<>/dev/tcp/192.168.255.1/80" 2> /tmp/egress.err || true
+          if grep -q "Connection refused" /tmp/egress.err; then exit 1; fi
+          python3 -m http.server -b 127.0.0.1 18080 > /dev/null 2>&1 &
+          sleep 1
+          runuser -u agent -- bash -c "exec 3<>/dev/tcp/127.0.0.1/18080"
+          kill $!
+          nft delete table inet agent_env_egress
 
           # Mac のブラウザから接続するためのサービス（systemd は動いていないので、ユニットの検証と、ブラウザの端末の単体起動）
           out="$(cd /etc/systemd/system && systemd-analyze verify agent-env-terminal.service agent-env-gateway.service 2>&1)"

@@ -32,6 +32,8 @@ passt
 # Mac などからのリモート管理（ssh owner@agent-box.local）
 openssh-server
 avahi-daemon
+# agent と llama から LAN・tailnet への通信を止める（system/network/egress.nft）
+nftables
 # 外出先からの SSH（普段は切断しておき、使うときだけ管理者が接続する）
 tailscale
 # Debian のセキュリティ更新の自動適用

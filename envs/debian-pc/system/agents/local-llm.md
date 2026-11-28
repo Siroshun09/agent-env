@@ -21,7 +21,7 @@ local-llm -i screenshot.png "Transcribe all text in this image." < /dev/null
 ```
 
 - Always redirect standard input (a file, a pipe, or `/dev/null`). Otherwise it can wait forever for input.
-- If the server is not running (e.g. a PC without a GPU), it exits with an error right away. Proceed without the local LLM.
+- If the server is not running (e.g. a PC without a GPU), it exits with an error right away. Proceed without the local LLM, except for data the user does not want sent outside: do not read that data yourself; stop and tell the user.
 - The context is 65536 tokens, shared by the input and the answer (including its reasoning). Keep each input to about 40,000 tokens (roughly 100 KB of English or code, less for Japanese) and split larger inputs.
 
 ### Letting it look around: `-a`
