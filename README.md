@@ -191,6 +191,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 | CPU・メモリ・ディスク・ネットワーク | node_exporter（`agent-env-node-exporter.service`） | VictoriaMetrics が 30 秒ごとに取りに行く |
 | GPU（使用率、VRAM、消費電力、温度など） | `nvidia-smi` の結果をファイルに書き、node_exporter が読む（`agent-env-gpu-metrics.timer`。NVIDIA の GPU がある場合だけ） | 同上 |
 | ローカル LLM（トークン数、処理速度、待ちの数など） | llama-server の `--metrics`。読み込まれているモデルの分だけ取れる | 同上 |
+| ゲートウェイ（リクエスト、拒否、tailnet のログイン、振り分け先への接続の失敗の数） | ゲートウェイの内部用の入口（127.0.0.1:8702 の `/metrics`。tailscale serve にもほかの入口にも載せないので、PC の外からは届かない） | VictoriaMetrics が 30 秒ごとに取りに行く。拒否とログインの失敗は、送信元（tailnet での IP）とともに `journalctl -u agent-env-gateway` にも残る |
 | Claude Code と Codex の利用状況（`-a` なしの `local-llm` は Codex を通さないので、ローカル LLM の指標だけに表れる） | 管理者用の設定で OpenTelemetry を有効にし、エージェントから送る | 指標（トークン数、所要時間など）は VictoriaMetrics、イベント（API の呼び出し、ツールの実行など）は VictoriaLogs |
 
 - 主要な指標（CPU、メモリ、ディスク、GPU、ローカル LLM、エージェント）は、`ssh -N agent-box` を実行したまま http://dash.agent-box.localhost を開くと 1 ページで見られます（30 秒ごとに更新）。ページは `envs/debian-pc/gateway/web/dashboard.html` で、グラフの描画には uPlot を jsDelivr から読み込みます（版と SRI ハッシュで固定）。

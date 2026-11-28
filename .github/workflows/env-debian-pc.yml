@@ -341,6 +341,15 @@ jobs:
           # 別のオリジンのページからの画面の移動は、画面の入口にだけ許す
           test "$(gw_code metrics.agent-box.localhost:8700 /vmui/ -H 'Sec-Fetch-Site: same-site' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document')" = 200
           test "$(gw_code metrics.agent-box.localhost:8700 '/api/v1/admin/tsdb/delete_series?match[]=x' -H 'Sec-Fetch-Site: same-site' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document')" = 403
+          # 内部用の入口: 指標を返し（ログインの失敗も数える）、Host が 127.0.0.1 か localhost のときだけ答える。失敗はログにも残る
+          gw_metrics="$(curl -s http://127.0.0.1:8702/metrics)"
+          grep -qx 'agent_env_gateway_logins_total{result="failure"} 1' <<< "${gw_metrics}"
+          grep -qE '^agent_env_gateway_rejected_total\{entry="ssh",reason="unknown_host"\} [1-9]' <<< "${gw_metrics}"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:8702/metrics)" = 421
+          grep -q 'msg="login failed"' /tmp/gateway.log
+          # VictoriaMetrics がゲートウェイから指標を取得できること（最初の取得まで最大 30 秒）
+          for _ in $(seq 60); do vm_query 'up{job="gateway"} == 1' '"job":"gateway"' && break; sleep 1; done
+          vm_query 'up{job="gateway"} == 1' '"job":"gateway"'
           # 概要ページ（dashboard.html）: どの問い合わせも文法が正しいこと（ゲートウェイ経由で問い合わせる）
           python3 -c 'import json, re, sys; html = open(sys.argv[1]).read(); m = re.search(r"<script type=\"application/json\" id=\"panels\">(.*?)</script>", html, re.S); print("\n".join(s["expr"] for sec in json.loads(m.group(1)) for p in sec["panels"] for s in p["series"]))' \
             /src/envs/debian-pc/gateway/web/dashboard.html > /tmp/dash-exprs

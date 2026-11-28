@@ -2,7 +2,7 @@ package main
 
 import (
 	"embed"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -35,14 +35,15 @@ type upstreams struct {
 
 // site は、1 つのオリジンで開く画面
 type site struct {
+	name    string // 画面の名前（指標で使う）
 	handler http.Handler
 	entry   string // 画面の入口のパス（別のオリジンのページから移動できるのはここだけ。web/index.html の data-path と合わせる）
 	scheme  string // オリジンのスキーム（ブラウザが送る Origin と比べる）
 }
 
 // screens は、画面の名前（"" は一覧のページ）ごとの画面を返す（scheme は呼び出し側で決める）
-func screens(up upstreams) map[string]site {
-	metrics := newProxy(up.metrics)
+func screens(up upstreams, m *metrics) map[string]site {
+	metrics := newProxy("metrics", up.metrics, m)
 
 	index := http.NewServeMux()
 	index.Handle("GET /{$}", page("web/index.html"))
@@ -54,21 +55,21 @@ func screens(up upstreams) map[string]site {
 	dash.Handle("GET /api/v1/query_range", metrics)
 
 	return map[string]site{
-		"":        {handler: index, entry: "/"},
-		"dash":    {handler: dash, entry: "/"},
-		"term":    {handler: newProxy(up.term), entry: "/"},
-		"llm":     {handler: newProxy(up.llm), entry: "/"},
-		"metrics": {handler: metrics, entry: "/vmui/"},
-		"logs":    {handler: newProxy(up.logs), entry: "/select/vmui/"},
+		"":        {name: "index", handler: index, entry: "/"},
+		"dash":    {name: "dash", handler: dash, entry: "/"},
+		"term":    {name: "term", handler: newProxy("term", up.term, m), entry: "/"},
+		"llm":     {name: "llm", handler: newProxy("llm", up.llm, m), entry: "/"},
+		"metrics": {name: "metrics", handler: metrics, entry: "/vmui/"},
+		"logs":    {name: "logs", handler: newProxy("logs", up.logs, m), entry: "/select/vmui/"},
 	}
 }
 
 // newHandler は、SSH の転送で届くリクエスト（http://<名前>.agent-box.localhost）を、ホスト名で振り分けるハンドラーを返す。
 // ホスト名ごとに別のオリジンになるので、ある画面の不具合（XSS など）が、ほかの画面（端末など）に及ばない。
 // SSH の認証を通ったリクエストなので、ログインは求めない
-func newHandler(up upstreams) http.Handler {
+func newHandler(up upstreams, m *metrics) http.Handler {
 	sites := map[string]site{}
-	for name, s := range screens(up) {
+	for name, s := range screens(up, m) {
 		host := domain
 		if name != "" {
 			host = name + "." + domain
@@ -76,34 +77,34 @@ func newHandler(up upstreams) http.Handler {
 		s.scheme = "http"
 		sites[host] = s
 	}
-	return rejectProxied(guard(sites))
+	return rejectProxied(guard(entrySSH, sites, m), m)
 }
 
 // newTailnetHandler は、tailscale serve が中継するリクエスト（https://<host>:<ポート>）を、ポートで振り分けるハンドラーを返す。
 // tailscale serve で使えるホスト名は 1 台に 1 つなので、ポートで別のオリジンにする。
 // tailnet から届くリクエストには、ホスト名を確認する前に、必ずログインを求める（ログイン画面を除く）。
 // tailscale serve は Host ヘッダーを確かめずに中継するので、Host を *.localhost にしてもログインは省けない
-func newTailnetHandler(up upstreams, host, password string) http.Handler {
-	return newTailnetAuth(host, "agent", password).wrap(tailnetSites(up, host))
+func newTailnetHandler(up upstreams, host, password string, m *metrics) http.Handler {
+	return newTailnetAuth(host, "agent", password, m).wrap(tailnetSites(up, host, m))
 }
 
 // tailnetSites は、tailnet の入口の画面を、ポートで振り分けるハンドラーを返す
-func tailnetSites(up upstreams, host string) http.Handler {
+func tailnetSites(up upstreams, host string, m *metrics) http.Handler {
 	sites := map[string]site{}
-	for name, s := range screens(up) {
+	for name, s := range screens(up, m) {
 		s.scheme = "https"
 		sites[net.JoinHostPort(hostname(host), tailnetPorts[name])] = s
 	}
-	return guard(sites)
+	return guard(entryTailnet, sites, m)
 }
 
 // rejectProxied は、tailscale serve が中継したリクエスト（X-Forwarded-Host がある）を拒否する。
 // SSH の転送の入口には届かない設定だが、tailscale serve の中継先を誤ってこの入口にしても、
 // tailnet から認証なしで開けないようにする
-func rejectProxied(h http.Handler) http.Handler {
+func rejectProxied(h http.Handler, m *metrics) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Forwarded-Host") != "" {
-			http.Error(w, "proxied request", http.StatusForbidden)
+			reject(w, r, m, entrySSH, reasonProxied, http.StatusForbidden)
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -113,22 +114,32 @@ func rejectProxied(h http.Handler) http.Handler {
 // guard は、次のリクエストを拒否してから、ホスト名に対応するハンドラーに渡す。
 //   - 知らないホスト名（DNS リバインディングで、外部のサイトから PC 内の画面を読まれないように）
 //   - 別のオリジンのページからのリクエスト（画面の入口への移動は除く）
-func guard(sites map[string]site) http.Handler {
+func guard(entry string, sites map[string]site, m *metrics) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s, ok := lookup(sites, r.Host)
 		if !ok {
-			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
+			reject(w, r, m, entry, reasonUnknownHost, http.StatusMisdirectedRequest)
 			return
 		}
 		if !allowed(r, s.scheme, s.entry) {
-			http.Error(w, "cross-origin request", http.StatusForbidden)
+			reject(w, r, m, entry, reasonCrossOrigin, http.StatusForbidden)
 			return
 		}
+		m.request(entry, s.name)
 		// 別のサイトのページに埋め込ませない（クリックジャッキング対策）
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Add("Content-Security-Policy", "frame-ancestors 'none'")
 		s.handler.ServeHTTP(w, r)
 	})
+}
+
+// reject は、リクエストを拒否し、指標とログに残す（応答の本文は拒否の理由）。
+// ログの forwarded_for は tailscale serve が付ける送信元で、記録するだけで判断には使わない
+func reject(w http.ResponseWriter, r *http.Request, m *metrics, entry, reason string, code int) {
+	m.rejected(entry, reason)
+	slog.Warn("rejected", "entry", entry, "reason", reason, "method", r.Method, "host", r.Host, "path", r.URL.Path,
+		"forwarded_for", r.Header.Get("X-Forwarded-For"))
+	http.Error(w, reason, code)
 }
 
 // lookup は Host ヘッダーに対応する画面を返す。*.localhost はポートを問わず（Mac で転送するポートは環境による）、
@@ -193,8 +204,9 @@ func isNavigation(r *http.Request) bool {
 		r.Header.Get("Sec-Fetch-Dest") == "document"
 }
 
-// newProxy は target にそのまま中継するハンドラーを返す。WebSocket と SSE も扱える
-func newProxy(target *url.URL) http.Handler {
+// newProxy は target にそのまま中継するハンドラーを返す。WebSocket と SSE も扱える。
+// name は振り分け先の名前（指標とログで使う）
+func newProxy(name string, target *url.URL, m *metrics) http.Handler {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
@@ -214,7 +226,11 @@ func newProxy(target *url.URL) http.Handler {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Printf("proxy %s%s: %v", r.Host, r.URL.Path, err)
+			if r.Context().Err() != nil {
+				return // ブラウザが先に接続を切った（サービスの不具合ではない）
+			}
+			m.proxyError(name)
+			slog.Error("proxy failed", "upstream", name, "host", r.Host, "path", r.URL.Path, "err", err)
 			http.Error(w, "サービスに接続できません（止まっているか、この PC に無いサービスです）", http.StatusBadGateway)
 		},
 	}
