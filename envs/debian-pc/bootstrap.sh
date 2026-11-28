@@ -9,7 +9,8 @@ set -euo pipefail
 ENV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_USER=agent
 
-log() { printf '\n==> %s\n' "$*"; }
+# 見出しに、bootstrap を始めてからの経過秒数を付ける（どの節に時間がかかっているかを見るため）
+log() { printf '\n==> %s [%d 秒]\n' "$*" "${SECONDS}"; }
 # 作るファイルの権限を、呼び出し元の umask に左右されないようにする
 umask 022
 [[ $EUID -eq 0 ]] || { echo "root で実行してください" >&2; exit 1; }
@@ -30,7 +31,7 @@ cleanup() {
 trap cleanup EXIT
 start_job() { # <名前> <関数>
   local name="$1"
-  ( "$2" ) > "${JOBS_DIR}/${name}.log" 2>&1 &
+  ( "$2"; echo "（${name}: ${SECONDS} 秒に完了）" ) > "${JOBS_DIR}/${name}.log" 2>&1 &
   JOB_PIDS[${name}]=$!
 }
 wait_job() { # <名前>
@@ -486,4 +487,4 @@ done | sed 's/^/SSH host key: /' > /etc/issue.d/agent-env-ssh.issue
 wait_job ttyd
 wait_job mise
 
-log "完了"
+log "完了（CPU: $(nproc)）"
