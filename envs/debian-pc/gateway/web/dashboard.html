@@ -3,7 +3,7 @@
   監視の概要ページ。ゲートウェイ（../main.go）が http://dash.agent-box.localhost で配信し、
   同じオリジンで中継する VictoriaMetrics の問い合わせ（/api/v1/query、/api/v1/query_range）と、
   VictoriaLogs の集計（/select/logsql/stats_query_range）からデータを取る。
-  パネルは下の id="panels" の JSON で定義する（CI がこの JSON の問い合わせを検査する）。
+  パネルは下の id="panels" の JSON で定義する（CI がこの JSON の問い合わせを検査する）。tab は表示するタブの名前。
   系列の expr は VictoriaMetrics の問い合わせ、logs は VictoriaLogs の集計（stats で終わる LogsQL）。
   perHour は件数を 1 時間あたりに直す。パネルの buckets は横軸の区間の数（既定は 300）。
   Claude Code の指標は差分方式（送るたびに前回からの増分。managed-settings.json）なので、increase ではなく sum_over_time で足す。
@@ -39,6 +39,9 @@ h1 { font-size: 15px; margin: 0; }
 .ranges button:last-child { border-radius: 0 6px 6px 0; }
 .ranges button + button { border-left: none; }
 .ranges button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tabs { display: flex; gap: 2px; }
+.tabs button { font: inherit; color: var(--muted); background: none; border: none; border-bottom: 2px solid transparent; padding: 2px 8px; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 #targets { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
 .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ng); }
@@ -67,6 +70,7 @@ h2:first-child { margin-top: 0; }
 <body>
 <header>
   <h1>監視の概要</h1>
+  <nav class="tabs" role="tablist" aria-label="表示する画面"></nav>
   <div class="ranges" role="group" aria-label="表示期間"></div>
   <div id="targets"></div>
   <div id="status">読み込み中…</div>
@@ -75,7 +79,7 @@ h2:first-child { margin-top: 0; }
 
 <script type="application/json" id="panels">
 [
-  {"section": "マシン", "panels": [
+  {"tab": "マシン", "section": "マシン", "panels": [
     {"title": "CPU 使用率", "unit": "%", "series": [
       {"name": "使用率", "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"})))"},
       {"name": "I/O 待ち", "expr": "100 * avg(rate(node_cpu_seconds_total{mode=\"iowait\"}))"}]},
@@ -89,7 +93,7 @@ h2:first-child { margin-top: 0; }
       {"name": "読み込み", "expr": "sum(rate(node_disk_read_bytes_total{device!~\"loop.*|ram.*|zram.*\"})) / 2^20"},
       {"name": "書き込み", "expr": "sum(rate(node_disk_written_bytes_total{device!~\"loop.*|ram.*|zram.*\"})) / 2^20"}]}
   ]},
-  {"section": "GPU", "panels": [
+  {"tab": "マシン", "section": "GPU", "panels": [
     {"title": "GPU 使用率", "unit": "%", "series": [
       {"name": "演算", "expr": "gpu_utilization_percent"},
       {"name": "メモリ帯域", "expr": "gpu_memory_bandwidth_utilization_percent"}]},
@@ -101,7 +105,7 @@ h2:first-child { margin-top: 0; }
     {"title": "温度", "unit": "°C", "series": [
       {"name": "温度", "expr": "gpu_temperature_celsius"}]}
   ]},
-  {"section": "ローカル LLM（llama-server）", "panels": [
+  {"tab": "マシン", "section": "ローカル LLM（llama-server）", "panels": [
     {"title": "処理速度", "unit": "トークン/秒", "series": [
       {"name": "生成 {{model}}", "expr": "rate(llamacpp:tokens_predicted_total)"},
       {"name": "プロンプト {{model}}", "expr": "rate(llamacpp:prompt_tokens_total)"}]},
@@ -109,7 +113,7 @@ h2:first-child { margin-top: 0; }
       {"name": "処理中 {{model}}", "expr": "llamacpp:requests_processing"},
       {"name": "待ち {{model}}", "expr": "llamacpp:requests_deferred"}]}
   ]},
-  {"section": "エージェント（直近 24 時間の合計）", "panels": [
+  {"tab": "エージェント", "section": "エージェント（直近 24 時間の合計）", "panels": [
     {"title": "Claude Code のトークン", "unit": "千トークン", "desc": "キャッシュ読み込みを除く", "series": [
       {"name": "{{type}}", "expr": "sum by (type) (sum_over_time(claude_code_token_usage_tokens_total{type!=\"cacheRead\"}[1d])) / 1e3"}]},
     {"title": "Claude Code のキャッシュの効き", "unit": "%", "desc": "入力のうちキャッシュから読んだ割合", "series": [
@@ -130,7 +134,7 @@ h2:first-child { margin-top: 0; }
     {"title": "Codex のリクエスト", "unit": "回", "series": [
       {"name": "{{model}}", "expr": "sum by (model) (increase(codex_api_request_total[1d]))"}]}
   ]},
-  {"section": "Claude Code のイベント", "panels": [
+  {"tab": "エージェント", "section": "Claude Code のイベント", "panels": [
     {"title": "ツールの実行", "unit": "回/時", "buckets": 60, "series": [
       {"name": "実行", "perHour": true, "logs": "_msg:=\"claude_code.tool_result\" | stats count() n"},
       {"name": "失敗", "perHour": true, "logs": "_msg:=\"claude_code.tool_result\" success:=false | stats count() n"}]},
@@ -149,7 +153,7 @@ h2:first-child { margin-top: 0; }
       {"name": "圧縮", "perHour": true, "logs": "_msg:=\"claude_code.compaction\" | stats count() n"},
       {"name": "サブエージェント", "perHour": true, "logs": "_msg:=\"claude_code.subagent_completed\" | stats count() n"}]}
   ]},
-  {"section": "ゲートウェイ", "panels": [
+  {"tab": "ゲートウェイ", "section": "ゲートウェイ", "panels": [
     {"title": "リクエスト", "unit": "回/分", "series": [
       {"name": "{{entry}} {{screen}}", "expr": "sum by (entry, screen) (rate(agent_env_gateway_requests_total)) * 60"}]},
     {"title": "拒否", "unit": "回/分", "desc": "unauthorized はログインしていない画面からの問い合わせ", "series": [
@@ -170,8 +174,13 @@ const REFRESH_MS = 30000;
 const SECTIONS = JSON.parse(document.getElementById("panels").textContent);
 const panels = [];
 
+const TABS = [...new Set(SECTIONS.map((sec) => sec.tab))];
+
 let range = RANGES[0][1];
 try { range = Number(localStorage.getItem("range")) || range; } catch (e) { /* 保存できなくても動く */ }
+// 表示しているタブ。問い合わせるのは、このタブのパネルだけ
+let tab = TABS[0];
+try { tab = TABS.find((t) => t === localStorage.getItem("tab")) || tab; } catch (e) { /* 保存できなくても動く */ }
 
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const fmt = (v) => v == null || Number.isNaN(v) ? "-" :
@@ -210,14 +219,40 @@ function buildRanges() {
   }
 }
 
+function buildTabs() {
+  const box = document.querySelector(".tabs");
+  for (const name of TABS) {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(name === tab));
+    b.onclick = () => {
+      tab = name;
+      try { localStorage.setItem("tab", name); } catch (e) { /* 無視 */ }
+      box.querySelectorAll("button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+      document.querySelectorAll("[data-tab]").forEach((x) => { x.hidden = x.dataset.tab !== tab; });
+      refresh();
+    };
+    box.append(b);
+  }
+}
+
 function buildPanels() {
   const main = document.getElementById("main");
+  const pages = new Map(TABS.map((name) => {
+    const page = document.createElement("div");
+    page.setAttribute("role", "tabpanel");
+    page.dataset.tab = name;
+    page.hidden = name !== tab;
+    main.append(page);
+    return [name, page];
+  }));
   for (const sec of SECTIONS) {
     const h = document.createElement("h2");
     h.textContent = sec.section;
     const grid = document.createElement("div");
     grid.className = "grid";
-    main.append(h, grid);
+    pages.get(sec.tab).append(h, grid);
     for (const def of sec.panels) {
       const el = document.createElement("section");
       el.className = "panel";
@@ -226,8 +261,9 @@ function buildPanels() {
       el.querySelector(".unit").textContent = def.unit || "";
       el.querySelector(".desc").textContent = def.desc || "";
       grid.append(el);
-      const p = { def, chart: el.querySelector(".chart"), plot: null, labels: "", step: 0 };
-      new ResizeObserver(() => p.plot && p.plot.setSize({ width: p.chart.clientWidth, height: 150 })).observe(p.chart);
+      const p = { tab: sec.tab, def, chart: el.querySelector(".chart"), plot: null, labels: "", step: 0 };
+      // 隠れたタブでは幅が 0 になるので、表示されたときに合わせる
+      new ResizeObserver(() => p.plot && p.chart.clientWidth && p.plot.setSize({ width: p.chart.clientWidth, height: 150 })).observe(p.chart);
       panels.push(p);
     }
   }
@@ -324,7 +360,7 @@ async function refresh() {
           return c;
         }));
     }).catch(() => { errors++; }),
-    ...panels.map(async (p) => {
+    ...panels.filter((p) => p.tab === tab).map(async (p) => {
       try {
         const g = timeGrid(stepFor(p.def.buckets || 300));
         const results = await Promise.all(p.def.series.map((s) => fetchSeries(s, g, signal)));
@@ -346,6 +382,7 @@ if (typeof uPlot === "undefined") {
   document.getElementById("status").textContent = "グラフのライブラリ（uPlot）を読み込めませんでした";
   document.getElementById("status").className = "error";
 } else {
+  buildTabs();
   buildRanges();
   buildPanels();
   refresh();
