@@ -13,8 +13,10 @@ WorkingDirectory=/home/agent/work
 Environment=PATH=/home/agent/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=/etc/agent-env/terminal.env
 # -W: 入力を許可する、-O: 別のサイトのページからの接続を拒否する。
+# -t macOptionClickForcesSelection=true: tmux がマウスを使っていても、Mac では Option を押しながらドラッグすると
+# ブラウザ側で文字を選択できるようにする（選択した文字はクリップボードにコピーされる。Mac 以外は Shift）。
 # tmux なので、ブラウザを閉じても作業は続き、開き直すと同じセッションに戻る
-ExecStart=/usr/local/bin/ttyd -i 127.0.0.1 -p 7681 -W -O -c agent:${TERMINAL_PASSWORD} tmux new-session -A -s main
+ExecStart=/usr/local/bin/ttyd -i 127.0.0.1 -p 7681 -W -O -t macOptionClickForcesSelection=true -c agent:${TERMINAL_PASSWORD} tmux new-session -A -s main
 Restart=on-failure
 RestartSec=10
 
