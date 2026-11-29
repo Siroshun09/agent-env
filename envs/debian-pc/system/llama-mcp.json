@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "web": { "command": "/usr/local/bin/agent-env-webfetch" }
+  }
+}
