@@ -58,7 +58,7 @@ func screens(up upstreams, m *metrics) map[string]site {
 		"":        {name: "index", handler: index, entry: "/"},
 		"dash":    {name: "dash", handler: dash, entry: "/"},
 		"term":    {name: "term", handler: newProxy("term", up.term, m), entry: "/"},
-		"llm":     {name: "llm", handler: newProxy("llm", up.llm, m), entry: "/"},
+		"llm":     {name: "llm", handler: newLLMProxy(up.llm, m), entry: "/"},
 		"metrics": {name: "metrics", handler: metrics, entry: "/vmui/"},
 		"logs":    {name: "logs", handler: newProxy("logs", up.logs, m), entry: "/select/vmui/"},
 	}
@@ -206,7 +206,7 @@ func isNavigation(r *http.Request) bool {
 
 // newProxy は target にそのまま中継するハンドラーを返す。WebSocket と SSE も扱える。
 // name は振り分け先の名前（指標とログで使う）
-func newProxy(name string, target *url.URL, m *metrics) http.Handler {
+func newProxy(name string, target *url.URL, m *metrics) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
@@ -234,6 +234,20 @@ func newProxy(name string, target *url.URL, m *metrics) http.Handler {
 			http.Error(w, "サービスに接続できません（止まっているか、この PC に無いサービスです）", http.StatusBadGateway)
 		},
 	}
+}
+
+// newLLMProxy は、ローカル LLM（llama-server）に中継するハンドラーを返す。
+// llama-server は、ツール（MCP）を有効にすると、Host が 127.0.0.1 か localhost で、Origin が Host と同じオリジンの
+// リクエストだけを受け付ける（DNS リバインディングと CSRF の対策）。ゲートウェイの Host（llm.agent-box.localhost など）は
+// 拒否されるので、Host を中継先にし、Origin を除く。同じオリジンからのリクエストかは、ゲートウェイが確かめている（allowed）
+func newLLMProxy(target *url.URL, m *metrics) http.Handler {
+	p := newProxy("llm", target, m)
+	p.Rewrite = func(pr *httputil.ProxyRequest) {
+		pr.SetURL(target)
+		pr.Out.Host = target.Host
+		pr.Out.Header.Del("Origin")
+	}
+	return p
 }
 
 // page は埋め込んだページを返すハンドラーを返す

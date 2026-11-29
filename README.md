@@ -37,6 +37,7 @@ envs/debian-pc/                Debian 13 の実 PC
   packages.txt                 インストールするパッケージ
   tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイなど）とローカル LLM のモデルのバージョンとハッシュ
   gateway/                     Mac のブラウザから PC 内の画面を開くための入口（Go）と、一覧・監視の概要のページ
+  webfetch/                    ローカル LLM のチャットから Web のページを読むツール（MCP サーバー。Go）
   ci/                          CI の検査スクリプト（bootstrap のテストは、コンテナを起動する container.sh と、検査ごとの check-*.sh）
   system/                      systemd ユニット、apt の設定とリポジトリ、エージェントのツールの管理者用の設定、GitHub のトークンの使い分けと git のフック
 .github/workflows/             CI（静的検査、ISO のビルド、bootstrap と apply.sh のテスト）
@@ -157,7 +158,7 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
 - ゲートウェイは Go の標準ライブラリだけで書いています。bootstrap は、このリポジトリのリリースの linux-amd64 版のバイナリを、`tools.conf` のバージョンと SHA256 で固定して置きます（PC では Go を使いません）。
   - ゲートウェイの変更は、main にマージしてリリースしたあと、Renovate の `tools.conf` の更新 PR をマージすると PC に反映されます。bootstrap のテスト（CI）が使うのも、`tools.conf` のリリースです。
   - Go の更新（go.mod の `go` の版の Renovate の PR）には標準ライブラリのセキュリティ修正が含まれるので、マージしたらリリースし直してください。
-- ゲートウェイの CI（テストと golangci-lint）とリリースには、共通のワークフロー（[Siroshun09/gh-actions-workflows](https://github.com/Siroshun09/gh-actions-workflows)）を使います。Go は go.mod の `go` の版です（Renovate が更新します）。
+- ゲートウェイと webfetch の CI（テストと golangci-lint）とリリースには、共通のワークフロー（[Siroshun09/gh-actions-workflows](https://github.com/Siroshun09/gh-actions-workflows)）を使います。Go は go.mod の `go` の版です（Renovate が更新します）。
 - リリースは、Actions の「release」ワークフローを手動で起動し、対象と上げる桁（major、minor、patch）を選びます（`.github/workflows/release.yml`）。
   - 次の版は、同じ対象の最新のタグから決まります。タグは Go の慣習に合わせて `envs/debian-pc/gateway/v1.2.3` の形です。
   - 環境（Environments）の `release` で承認すると、タグとリリースを作り、linux/amd64 のバイナリを添付します。`release` が無いか、Required reviewers が設定されていなければ、ワークフローは止まります。
