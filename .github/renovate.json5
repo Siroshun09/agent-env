@@ -91,11 +91,14 @@
       ],
     },
     'llama-cpp-cuda': {
-      // GitHub のリリースの一覧から、CUDA 13.5 版の添付ファイルの SHA256（digest）を取り出す。添付がまだ無いリリースは除く
+      // GitHub のリリースの一覧から、CUDA 13.5 版の添付ファイルの SHA256（digest）を取り出す。添付がまだ無いリリースは除く。
+      // 今のバージョンはすぐ一覧（直近 100 件）から外れ、Renovate が毎回行う今のバージョンの SHA256 の確認で警告が出るので、
+      // 一覧に無ければ digest を空にして足す（空の digest は更新に使われない）
       defaultRegistryUrlTemplate: 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100',
       format: 'json',
       transformTemplates: [
         '{"releases": [$map($, function($r) { {"version": $r.tag_name, "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "llama-" & $r.tag_name & "-bin-ubuntu-cuda-13.5-x64.tar.gz"].digest, "sha256:")} })[digest]]}',
+        '{"releases": $append(releases, releases[version = "{{currentValue}}"] ? [] : [{"version": "{{currentValue}}", "digest": ""}])}',
       ],
     },
     'node-exporter': {
