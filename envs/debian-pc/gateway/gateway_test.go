@@ -370,11 +370,11 @@ func TestWebSocket(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		fmt.Fprint(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 		rw.Flush()
 		// 受けた 1 行をそのまま返す
 		l, _ := rw.ReadString('\n')
-		rw.WriteString("echo:" + l)
+		fmt.Fprint(rw, "echo:"+l)
 		rw.Flush()
 	})
 	gw := startGateway(t, up)
@@ -387,7 +387,9 @@ func TestWebSocket(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { conn.Close() })
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		fmt.Fprintf(conn, "GET /ws HTTP/1.1\r\nHost: term.agent-box.localhost:8700\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
 			"Origin: %s\r\nSec-Fetch-Site: %s\r\nSec-Fetch-Mode: websocket\r\n\r\n", origin, site)
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
@@ -403,7 +405,7 @@ func TestWebSocket(t *testing.T) {
 		if res.StatusCode != http.StatusSwitchingProtocols {
 			t.Fatalf("got %d", res.StatusCode)
 		}
-		rw.WriteString("hello\n")
+		fmt.Fprint(rw, "hello\n")
 		rw.Flush()
 		if l, _ := rw.ReadString('\n'); l != "echo:hello\n" {
 			t.Errorf("got %q", l)

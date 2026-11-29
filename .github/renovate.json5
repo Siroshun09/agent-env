@@ -45,6 +45,18 @@
       versioningTemplate: 'semver',
     },
     {
+      description: '共通のワークフロー（go-lint.yml）が使う golangci-lint の版',
+      customType: 'regex',
+      managerFilePatterns: [
+        '/(^|/)\\.golangci-lint-version$/',
+      ],
+      matchStrings: [
+        '^(?<currentValue>v\\S+)',
+      ],
+      depNameTemplate: 'golangci/golangci-lint',
+      datasourceTemplate: 'github-releases',
+    },
+    {
       description: '監視の概要ページが jsDelivr から読み込む uPlot（integrity は更新できないので、CI が表示する値で直す）',
       customType: 'regex',
       managerFilePatterns: [
@@ -115,6 +127,16 @@
     },
   },
   packageRules: [
+    {
+      description: 'go.mod の go の版（CI とリリースのビルドに使う版）も、パッチまで上げる',
+      matchManagers: [
+        'gomod',
+      ],
+      matchDepTypes: [
+        'golang',
+      ],
+      rangeStrategy: 'bump',
+    },
     {
       description: 'VictoriaMetrics と VictoriaLogs は保存形式に関わるので、自動マージせず人が確認する。出た直後の不具合を避けるため 3 日待ち、週 1 回にまとめる',
       matchDatasources: [

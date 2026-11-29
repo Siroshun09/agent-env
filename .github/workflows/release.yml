@@ -1,0 +1,42 @@
+# この PC 用の Go のツールのリリース（手動で起動する）。対象と、上げる版の桁（major、minor、patch）を選ぶ。
+# 共通のワークフロー（go-module-release.yml）が、次の版の算出、承認（environment の release）、タグとリリースの作成、
+# linux/amd64 のバイナリ（agent-env-<対象>-linux-amd64.tar.gz）の添付を行う。
+# タグは Go のサブディレクトリのモジュールの慣習に合わせ、<ディレクトリ>/v<版>（例: envs/debian-pc/gateway/v1.2.3）になる。
+# v2 以上に上げるときは、先に go.mod のモジュール名の末尾を /v<メジャー> にしておく（Go のモジュールの規則）。
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: リリースする対象
+        type: choice
+        options:
+          - gateway
+      bump:
+        description: 上げる版の桁
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.target }}
+
+jobs:
+  release:
+    permissions:
+      contents: write # タグとリリースを作り、バイナリを添付する
+      actions: read # environment に承認者が設定されているかを確かめる
+    uses: Siroshun09/gh-actions-workflows/.github/workflows/go-module-release.yml@v1
+    with:
+      module-dir: envs/debian-pc/${{ inputs.target }}
+      bump: ${{ inputs.bump }}
+      binary-name: agent-env-${{ inputs.target }}
+      target-os: '["linux"]'
+      target-arch: '["amd64"]'
+      # CGO が有効な環境でもビルドの環境の glibc に依存しないよう、名前解決とユーザーの検索を Go の実装にして静的にリンクする
+      build-arguments: 'build -mod=readonly -trimpath -tags netgo,osusergo -ldflags="-s -w"'

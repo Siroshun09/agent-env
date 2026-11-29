@@ -1,0 +1,8 @@
+# zizmor（lint.yml）の設定
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # 自分の共通のワークフローは、ブランチ（v1）で参照する
+        "Siroshun09/gh-actions-workflows/*": ref-pin
+        "*": hash-pin

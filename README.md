@@ -155,6 +155,11 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
 - ゲートウェイは、知らないホスト名（DNS リバインディング）、別のサイトのページからのリクエスト、別のサイトのページへの埋め込みを拒否します。別のサイトのページから PC 内の画面を読んだり操作したりはできません。
 - `*.localhost`（`agent-box.localhost` とその下）は、Chrome と Firefox はブラウザ自身が 127.0.0.1 に解決します。Safari で開けない場合は、Mac の `/etc/hosts` に `127.0.0.1 agent-box.localhost term.agent-box.localhost dash.agent-box.localhost llm.agent-box.localhost metrics.agent-box.localhost logs.agent-box.localhost` を追加してください。
 - ゲートウェイは Go の標準ライブラリだけで書いていて、bootstrap が `tools.conf` で固定した Go でビルドします（agent ユーザーが書き換えられる mise の Go は使いません）。Go の更新（Renovate の PR）には標準ライブラリのセキュリティ修正が含まれるので、放置せずに反映してください。
+- ゲートウェイの CI（テストと golangci-lint）とリリースには、共通のワークフロー（[Siroshun09/gh-actions-workflows](https://github.com/Siroshun09/gh-actions-workflows)）を使います。Go は go.mod の `go` の版です（Renovate が更新します）。
+- リリースは、Actions の「release」ワークフローを手動で起動し、対象と上げる桁（major、minor、patch）を選びます（`.github/workflows/release.yml`）。
+  - 次の版は、同じ対象の最新のタグから決まります。タグは Go の慣習に合わせて `envs/debian-pc/gateway/v1.2.3` の形です。
+  - 環境（Environments）の `release` で承認すると、タグとリリースを作り、linux/amd64 のバイナリを添付します。`release` が無いか、Required reviewers が設定されていなければ、ワークフローは止まります。
+  - v2 以上に上げるときは、先に go.mod のモジュール名の末尾を `/v2` などにしておく必要があります（そうでなければワークフローが止まります）。
 
 ### ブラウザからエージェントを使う
 PC が起動すると、次のサービスが起動します。「エージェントの準備」が済んでいれば、PC にログインしなくてもブラウザから使えます。
