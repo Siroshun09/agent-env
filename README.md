@@ -35,7 +35,7 @@ envs/debian-pc/                Debian 13 の実 PC
   bootstrap.sh                 PC をセットアップする（冪等）
   apply.sh                     main の変更を、確認・承認したうえで PC に反映する
   packages.txt                 インストールするパッケージ
-  tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイ、webfetch など）とローカル LLM のモデルのバージョンとハッシュ
+  tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイ、webfetch、tmux-viewer など）とローカル LLM のモデルのバージョンとハッシュ
   gateway/                     Mac のブラウザから PC 内の画面を開くための入口（Go）と、一覧・監視の概要のページ
   webfetch/                    ローカル LLM のチャットから Web のページを読むツール（MCP サーバー。Go）
   ci/                          CI の検査スクリプト（bootstrap のテストは、コンテナを起動する container.sh と、検査ごとの check-*.sh）
@@ -148,6 +148,7 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
 | 画面 | URL |
 |---|---|
 | ブラウザの端末 | http://term.agent-box.localhost |
+| 端末の内容を読むだけのページ | http://term.agent-box.localhost/view/ |
 | 監視の概要 | http://dash.agent-box.localhost |
 | ローカル LLM のチャット画面 | http://llm.agent-box.localhost |
 | 指標（vmui） | http://metrics.agent-box.localhost/vmui/ |
@@ -172,6 +173,7 @@ PC が起動すると、次のサービスが起動します。「エージェ�
 | | 使い方 | 仕組み |
 |---|---|---|
 | ブラウザの端末（Claude Code、Codex など） | `ssh -N agent-box` を実行したまま、ブラウザで http://term.agent-box.localhost を開きます。ユーザー名は `agent`、パスワードは `ssh agent-box sudo cat /etc/agent-env/terminal.env` で確認します。`claude`、`codex` をそのまま起動できます。Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択でき、選択した文字はクリップボードにコピーされます。貼り付けは Cmd+V です | ttyd と tmux（`agent-env-terminal.service`）。ブラウザを閉じても作業は続き、開き直すと同じ画面に戻ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイを通して開きます |
+| 端末の内容を読むだけのページ（スマホで文字を選んでコピーするため） | http://term.agent-box.localhost/view/ を開きます（tailnet からは端末と同じ 8443 番の `/view/`）。ユーザー名とパスワードはブラウザの端末と同じです。tmux のペインの一覧から選ぶと、内容（スクロールバック 2000 行）をテキストで表示します。自動では更新しないので、「更新」で取り直します。入力はできません | `tools/tmux-viewer`（`agent-env-tmux-viewer.service`）。ブラウザの端末の tmux から、`agent` ユーザーとして内容を読み取ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが `/view/` の下だけを振り分けます |
 
 どのセッションも `agent` ユーザーの `~/work` で始まります。ブラウザの端末の tmux と bash は、[dotfiles](https://github.com/Siroshun09/dotfiles) の `.tmux.conf` と `.bashrc` を使います（bootstrap が `~/dotfiles` に clone して最新にし、シンボリックリンクを張ります。動作中の tmux には `tmux source ~/.tmux.conf` で反映します）。リポジトリの clone や worktree の作成はエージェントに任せます。
 
@@ -224,7 +226,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 ### Debian とツールの更新（自動）
 セキュリティ更新などは `unattended-upgrades` が毎日自動で適用します。再起動が必要な場合は 04:30 に自動で再起動しますが、ログイン中のユーザーがいるときは再起動しません。その場合は `/run/reboot-required` が残るので、作業の区切りで `sudo reboot` してください。
 
-Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、ゲートウェイ、webfetch のバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
+Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、ゲートウェイ、webfetch、tmux-viewer のバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
 
 ### このリポジトリの変更（手動）
 `main` にマージしただけでは PC は変わりません。PC に反映するには、管理者が次を実行します。
