@@ -71,6 +71,20 @@ sed 's|^ExecStartPre=/usr/bin/nvidia-smi .*|ExecStartPre=/usr/bin/true|' /src/en
 grep -q '^ExecStartPre=/usr/bin/true$' /tmp/agent-env-llama.service
 out="$(systemd-analyze verify /tmp/agent-env-llama.service 2>&1)"
 if [ -n "${out}" ]; then echo "${out}"; exit 1; fi
+# チャットのツール（MCP）: ユニットと同じ設定で llama-server を llama ユーザーで起動し（モデルは読み込まない）、
+# web_fetch を使えること、PC の中（127.0.0.1）には接続しないこと、別のオリジンのページからは使えないことを確かめる
+grep -qx "$(sed -n 's/^WEBFETCH_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-webfetch.sha256
+grep -q -- '--mcp-servers-config /etc/agent-env/llama-mcp.json$' /src/envs/debian-pc/system/agent-env-llama.service
+printf 'version = 1\n[dummy]\nmodel = /nonexistent.gguf\n' > /tmp/llama-models.ini
+runuser -u llama -- /opt/llama.cpp/current/llama-server --models-preset /tmp/llama-models.ini --host 127.0.0.1 --port 18081 \
+  --mcp-servers-config /src/envs/debian-pc/system/llama-mcp.json > /tmp/llama-mcp.log 2>&1 &
+llama_pid=$!
+timeout 60 bash -c 'until curl -sf -o /dev/null http://127.0.0.1:18081/health; do sleep 0.5; done' || { cat /tmp/llama-mcp.log; exit 1; }
+curl -sf http://127.0.0.1:18081/tools | jq -e 'any(.[]; .tool == "web_fetch")' > /dev/null
+curl -s http://127.0.0.1:18081/tools -H 'Content-Type: application/json' -d '{"tool":"web_fetch","params":{"url":"http://127.0.0.1:18081/health"}}' |
+  jq -e '.error | contains("not a public address")' > /dev/null
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/tools -H 'Origin: http://evil.example' -H 'Content-Type: application/json' -d '{}')" = 403
+kill "${llama_pid}"
 # GPU がある場合に入れる CUDA ランタイムの依存関係が解決できること
 apt-get install -s -q --no-install-recommends cuda-cudart-13-5 libcublas-13-5 | grep -q "^Inst libcublas-13-5 "
 # root 以外が書き換えられるファイルが無いこと（llama.cpp の配布物は 777 のディレクトリを含む）

@@ -29,7 +29,7 @@ test "${#key}" = 64
 # llama-server の指標を取るモデルと、llama-models.ini のモデルが一致すること。llama-server は指標を提供すること
 test "$(sed -n 's/.*labels: {model: \(.*\)}$/\1/p' /etc/agent-env/monitoring/scrape.yml | sort)" = \
   "$(sed -n 's/^\[\(.*\)\]$/\1/p' /src/envs/debian-pc/system/llama-models.ini | sort)"
-grep -q -- ' --metrics$' /src/envs/debian-pc/system/agent-env-llama.service
+grep -qE -- ' --metrics( |$)' /src/envs/debian-pc/system/agent-env-llama.service
 grep -qx 'gpu_up 1' /var/lib/agent-env/node-exporter/gpu.prom
 grep -qx 'gpu_memory_used_bytes{gpu="0",name="Fake GPU"} 6420430848' /var/lib/agent-env/node-exporter/gpu.prom
 if grep -q '^gpu_fan_percent' /var/lib/agent-env/node-exporter/gpu.prom; then exit 1; fi

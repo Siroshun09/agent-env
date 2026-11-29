@@ -35,7 +35,7 @@ envs/debian-pc/                Debian 13 の実 PC
   bootstrap.sh                 PC をセットアップする（冪等）
   apply.sh                     main の変更を、確認・承認したうえで PC に反映する
   packages.txt                 インストールするパッケージ
-  tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイなど）とローカル LLM のモデルのバージョンとハッシュ
+  tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイ、webfetch など）とローカル LLM のモデルのバージョンとハッシュ
   gateway/                     Mac のブラウザから PC 内の画面を開くための入口（Go）と、一覧・監視の概要のページ
   webfetch/                    ローカル LLM のチャットから Web のページを読むツール（MCP サーバー。Go）
   ci/                          CI の検査スクリプト（bootstrap のテストは、コンテナを起動する container.sh と、検査ごとの check-*.sh）
@@ -188,6 +188,12 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 - llama-server はルーターモードで動き、リクエストの `"model"` で指定されたモデルを必要になった時点で読み込みます（同時に 2 つまで）。初回の呼び出しは読み込みの分だけ遅くなります。
 - Codex からは `codex -c model_provider=llama-cpp -m qwen3.6-35b-a3b` で使えます（Responses API で接続します）。`claude -p` のように一度だけ依頼して応答だけを見るときは `local-llm "…"` を使います（`cat file | local-llm "要約して"` のように標準入力も、`-i` で画像も渡せます）。`local-llm` は既定では Codex を通さずに API を直接呼ぶので、余計な指示が入らず、LLM がコマンドを実行することもありません（扱うデータに紛れた指示に従っても、文章を返すことしかできません）。`-a` を付けると、Codex を読み取り専用のサンドボックスで使い、LLM 自身がファイルを読んだりコマンド（`rg`、`git log` など）を実行したりして調べます（書き込みと通信はできません）。思考は llama-server の既定のまま（有効、上限なし）です。スクリプトなどからは `http://127.0.0.1:8080/v1` を直接呼び、`"model"` にモデル名を指定します。
 - Mac からは、`ssh -N agent-box` を実行したまま http://llm.agent-box.localhost を開くとチャット画面を使えます。
+- チャット画面では、Web のページを読むツール `web_fetch`（`envs/debian-pc/webfetch/`）を使えます。検索は、モデルが DuckDuckGo の HTML 版の検索結果を読んで行います。
+  - llama-server が MCP サーバーとして、ツールが呼ばれたときだけ起動します（常駐しません。登録は `system/llama-mcp.json`）。bootstrap は、ゲートウェイと同じく、このリリースのバイナリを `tools.conf` で固定して置きます。
+  - JavaScript は実行しないので、JavaScript で本文を描画するページはほとんど読めません。Markdown を返せるサイト（Cloudflare の Markdown for Agents など）からは Markdown で受け取ります。
+  - PC の中（127.0.0.1 の各サービス）、LAN、tailnet には、接続する直前に宛先の IP アドレスを確かめて接続しません。LAN と tailnet への接続は egress.nft も止めます。
+  - チャットで外に出したくないデータを扱うときは、ツールを使わせないでください（データに紛れた指示に従って、データを URL に含めて送るおそれがあります）。API（`local-llm` を含む）はツールを実行しません。
+  - ツールを有効にすると、llama-server は 127.0.0.1 宛ての同じオリジンからのリクエストだけを受け付けるので、ゲートウェイは同じオリジンかを確かめたうえで、Host を 127.0.0.1:8080 にし、Origin を外して中継します。
 - Claude Code と Codex には、ローカル LLM を使う場面を指示しています（`envs/debian-pc/system/agents/instructions.md`）。外に出したくないデータの処理、大量のテキストの下処理、意味での検索などで使い、コードの設計や実装など品質が重要な作業には使いません。ローカル LLM が動いていないときは、外に出したくないデータを自分で読まずに止まり、ユーザーに伝えるよう指示しています（指示なので強制ではありません）。Claude Code は管理者用の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）として、Codex は管理者用の設定の `developer_instructions` として読みます。
   - 文章の処理には `local-llm` コマンドを使うよう指示しています。この指示は毎回のリクエストに含まれるので短くしています。画像、埋め込み、入力の上限などの詳細（`agents/local-llm.md`、PC では `/etc/agent-env/local-llm.md`）は、必要なときにエージェントが読みます。
 - モデルを追加・削除するときは、`tools.conf` の `LLAMA_FILES`、`system/llama-models.ini` を書き換えます。`tools.conf` から消したファイルは、次の bootstrap で消えます。モデルは / （128GB）に置くので、合計サイズに注意してください。
@@ -216,7 +222,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 ### Debian とツールの更新（自動）
 セキュリティ更新などは `unattended-upgrades` が毎日自動で適用します。再起動が必要な場合は 04:30 に自動で再起動しますが、ログイン中のユーザーがいるときは再起動しません。その場合は `/run/reboot-required` が残るので、作業の区切りで `sudo reboot` してください。
 
-Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、ゲートウェイのバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
+Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、ゲートウェイ、webfetch のバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
 
 ### このリポジトリの変更（手動）
 `main` にマージしただけでは PC は変わりません。PC に反映するには、管理者が次を実行します。

@@ -209,6 +209,13 @@ find /opt/llama.cpp -mindepth 1 -maxdepth 1 -type d ! -name "${LLAMA_CPP_VERSION
 if ! id llama >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /var/lib/llama --shell /usr/sbin/nologin llama
 fi
+# チャットで Web のページを読むツール（MCP サーバー）。GPU が無くても入れる（CI で検査できるため）。
+# llama-server がツールの呼び出しごとに起動するので、置き換えても再起動は要らない（webfetch_changed は使わない）
+# shellcheck disable=SC2034
+webfetch_changed=false
+install_release_bin webfetch_changed agent-env-webfetch \
+  "https://github.com/Siroshun09/agent-env/releases/download/envs/debian-pc/webfetch/${WEBFETCH_VERSION}/agent-env-webfetch-linux-amd64.tar.gz" \
+  "${WEBFETCH_SHA256}" agent-env-webfetch
 
 if has_nvidia_gpu; then
   # 配布バイナリが使う CUDA ランタイム（ドライバーと同じ NVIDIA のリポジトリから）
@@ -243,12 +250,14 @@ if has_nvidia_gpu; then
   # 使わなくなったモデルと、途中のファイルを消す
   find /var/lib/llama/models -maxdepth 1 \( -name '*.gguf' -o -name '*.gguf.part' \) "${keep[@]}" -delete
 
-  # モデルの一覧（llama-server のルーターモードが読む）
+  # モデルの一覧（llama-server のルーターモードが読む）と、チャットで使えるツール（MCP サーバー）の一覧
   preset_changed=false
-  if ! cmp -s "${ENV_DIR}/system/llama-models.ini" /etc/agent-env/llama-models.ini; then
-    install -D -m 0644 "${ENV_DIR}/system/llama-models.ini" /etc/agent-env/llama-models.ini
-    preset_changed=true
-  fi
+  for f in llama-models.ini llama-mcp.json; do
+    if ! cmp -s "${ENV_DIR}/system/${f}" "/etc/agent-env/${f}"; then
+      install -D -m 0644 "${ENV_DIR}/system/${f}" "/etc/agent-env/${f}"
+      preset_changed=true
+    fi
+  done
   install -m 0644 "${ENV_DIR}/system/agent-env-llama.service" /etc/systemd/system/
   systemctl enable agent-env-llama.service
   if [[ -d /run/systemd/system ]]; then
