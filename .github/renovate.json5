@@ -125,6 +125,14 @@
         '{"releases": [$map($[prerelease = false and $contains(tag_name, /^envs\\/debian-pc\\/webfetch\\/v/)], function($r) { {"version": $substringAfter($r.tag_name, "envs/debian-pc/webfetch/"), "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "agent-env-webfetch-linux-amd64.tar.gz" and $type(digest) = "string"].digest, "sha256:")} })[digest]]}',
       ],
     },
+    'agent-env-tmux-viewer': {
+      // 同上（tmux-viewer のもの。タグ tools/tmux-viewer/v*）
+      defaultRegistryUrlTemplate: 'https://api.github.com/repos/Siroshun09/agent-env/releases?per_page=100',
+      format: 'json',
+      transformTemplates: [
+        '{"releases": [$map($[prerelease = false and $contains(tag_name, /^tools\\/tmux-viewer\\/v/)], function($r) { {"version": $substringAfter($r.tag_name, "tools/tmux-viewer/"), "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "agent-env-tmux-viewer-linux-amd64.tar.gz" and $type(digest) = "string"].digest, "sha256:")} })[digest]]}',
+      ],
+    },
     ttyd: {
       // GitHub のリリースの一覧から、静的リンク版（ttyd.x86_64）の SHA256（digest）を取り出す。digest が無いリリースは除く
       defaultRegistryUrlTemplate: 'https://api.github.com/repos/tsl0922/ttyd/releases?per_page=100',
@@ -168,10 +176,11 @@
       ],
     },
     {
-      description: 'ゲートウェイと webfetch は自分でリリースするので、待機期間を設けずにすぐ反映する',
+      description: 'ゲートウェイ、webfetch、tmux-viewer は自分でリリースするので、待機期間を設けずにすぐ反映する',
       matchDatasources: [
         'custom.agent-env-gateway',
         'custom.agent-env-webfetch',
+        'custom.agent-env-tmux-viewer',
       ],
       minimumReleaseAge: null,
     },

@@ -353,7 +353,7 @@ if [[ ! -s /etc/agent-env/terminal.env ]]; then
 fi
 # 外出先のブラウザから開けるように、画面を tailnet に公開するコマンド（管理者が手動で実行する）
 install -m 0755 "${ENV_DIR}/system/agent-env-tailnet-serve.sh" /usr/local/sbin/agent-env-tailnet-serve
-UNITS=(agent-env-terminal.service agent-env-gateway.service)
+UNITS=(agent-env-terminal.service agent-env-tmux-viewer.service agent-env-gateway.service)
 for u in "${UNITS[@]}"; do
   install -m 0644 "${ENV_DIR}/system/${u}" /etc/systemd/system/
 done
@@ -366,13 +366,23 @@ install_release_bin gateway_changed agent-env-gateway \
   "${GATEWAY_SHA256}" agent-env-gateway
 # 以前はソースからビルドしていた。そのときの Go と記録を消す（次回以降は不要）
 rm -rf /usr/local/lib/agent-env/go /usr/local/lib/agent-env/go.sha256 /usr/local/lib/agent-env/agent-env-gateway.stamp
+# ブラウザの端末の内容を読むだけのページ（tools/tmux-viewer）も、このリポジトリのリリースを使う
+viewer_changed=false
+install_release_bin viewer_changed agent-env-tmux-viewer \
+  "https://github.com/Siroshun09/agent-env/releases/download/tools/tmux-viewer/${TMUX_VIEWER_VERSION}/agent-env-tmux-viewer-linux-amd64.tar.gz" \
+  "${TMUX_VIEWER_SHA256}" agent-env-tmux-viewer
 
 # systemd が動いている（コンテナでの検査ではない）なら、止まっていれば起動する。
 # 端末は動作中なら再起動しない（作業中のセッションを切らないため）。ユニットの変更は次の再起動で反映される。
-# ゲートウェイは変わったら再起動する（ブラウザの端末は自動で接続し直し、tmux のセッションはそのまま残る）
+# ゲートウェイと閲覧のページは変わったら再起動する（ブラウザの端末は自動で接続し直し、tmux のセッションはそのまま残る）
 if [[ -d /run/systemd/system ]]; then
   systemctl daemon-reload
   systemctl start --no-block agent-env-terminal.service
+  if [[ "${viewer_changed}" == true ]]; then
+    systemctl restart --no-block agent-env-tmux-viewer.service
+  else
+    systemctl start --no-block agent-env-tmux-viewer.service
+  fi
   if [[ "${gateway_changed}" == true ]]; then
     systemctl restart --no-block agent-env-gateway.service
   else

@@ -1,0 +1,30 @@
+# ブラウザの端末の内容を、読むだけのテキストのページとして返す（tools/tmux-viewer）。スマホで文字を選んでコピーするため。
+# PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが http://term.agent-box.localhost/view/ をここに振り分ける。
+# ブラウザの端末と同じユーザー名（agent）とパスワード（/etc/agent-env/terminal.env）の Basic 認証を求める。
+# 状況確認: journalctl -u agent-env-tmux-viewer
+[Unit]
+Description=Read-only viewer of the browser terminal (agent)
+After=network.target
+
+[Service]
+# ブラウザの端末の tmux のソケット（/tmp/tmux-<UID>/default）に接続するので、同じユーザーで動かし、
+# /tmp を分けない（PrivateTmp は使わない）
+User=agent
+EnvironmentFile=/etc/agent-env/terminal.env
+ExecStart=/usr/local/bin/agent-env-tmux-viewer -listen 127.0.0.1:7682
+Restart=on-failure
+RestartSec=5
+# PC 内の 127.0.0.1 だけと通信する（tmux とは UNIX ソケット）
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# 読むだけなので、ファイルは書き換えない（ソケットへの接続は読み取り専用でもできる）
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

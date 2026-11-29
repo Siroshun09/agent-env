@@ -60,9 +60,10 @@ while IFS= read -r q; do
   jq -e '.status == "success"' <<< "${r}" > /dev/null || { echo "${q}: ${r}"; exit 1; }
 done < /tmp/dash-exprs
 # Mac のブラウザから接続するためのサービス（systemd は動いていないので、ユニットの検証と、ブラウザの端末の単体起動）
-out="$(cd /etc/systemd/system && systemd-analyze verify agent-env-terminal.service agent-env-gateway.service 2>&1)"
+out="$(cd /etc/systemd/system && systemd-analyze verify agent-env-terminal.service agent-env-tmux-viewer.service agent-env-gateway.service 2>&1)"
 if [ -n "${out}" ]; then echo "${out}"; exit 1; fi
 test -L /etc/systemd/system/multi-user.target.wants/agent-env-terminal.service
+test -L /etc/systemd/system/multi-user.target.wants/agent-env-tmux-viewer.service
 test -L /etc/systemd/system/multi-user.target.wants/agent-env-gateway.service
 test -x /usr/local/sbin/agent-env-tailnet-serve
 test "$(stat -c '%a %U' /etc/agent-env/terminal.env)" = "600 root"
@@ -79,6 +80,22 @@ test "$(gw_code term.agent-box.localhost:8700 / -u "agent:${TERMINAL_PASSWORD}")
 # tailnet では、ログインに加えて、ttyd 自身もパスワードを求める
 test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}")" = 401
 test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}" -u "agent:${TERMINAL_PASSWORD}")" = 200
-# 置いたゲートウェイの配布物を記録している（tools.conf が変わったときだけ置き直すため）。ソースから作っていたときの Go は消えている
+# 端末の内容を読むだけのページ（tmux-viewer）。ユニットの ExecStart をそのまま agent ユーザーで実行し、
+# agent の tmux のペインの内容を、ブラウザの端末と同じパスワードで、ゲートウェイ経由で読めること
+runuser -u agent -- tmux new-session -d -s ci-view 'echo VIEW_TEST; exec sleep 120'
+cmd="$(sed -n 's/^ExecStart=//p' /etc/systemd/system/agent-env-tmux-viewer.service)"
+(runuser -u agent -- env TERMINAL_PASSWORD="${TERMINAL_PASSWORD}" bash -c "timeout 60 ${cmd}" &)
+for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:7682/view/ && break; sleep 1; done
+test "$(gw_code term.agent-box.localhost:8700 /view/)" = 401
+test "$(gw_code term.agent-box.localhost:8700 /view/ -u agent:wrong)" = 401
+view_get() { curl -s -u "agent:${TERMINAL_PASSWORD}" -H 'Host: term.agent-box.localhost:8700' "http://127.0.0.1:8700$1"; }
+pane="$(view_get /view/ | sed -n 's|.*href="\(/view/[0-9]*\)#end">.*<b>ci-view:.*|\1|p')"
+test -n "${pane}"
+grep -q VIEW_TEST <<< "$(view_get "${pane}")"
+test "$(tn_code agent-box.example.ts.net:8443 /view/ -H "${tn_cookie}")" = 401
+test "$(tn_code agent-box.example.ts.net:8443 /view/ -H "${tn_cookie}" -u "agent:${TERMINAL_PASSWORD}")" = 200
+runuser -u agent -- tmux kill-session -t ci-view
+# 置いたゲートウェイと tmux-viewer の配布物を記録している（tools.conf が変わったときだけ置き直すため）。ソースから作っていたときの Go は消えている
 grep -qx "$(sed -n 's/^GATEWAY_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-gateway.sha256
+grep -qx "$(sed -n 's/^TMUX_VIEWER_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-tmux-viewer.sha256
 test ! -e /usr/local/lib/agent-env/go
