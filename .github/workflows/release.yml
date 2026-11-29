@@ -1,7 +1,7 @@
-# この PC 用の Go のツールのリリース（手動で起動する）。対象と、上げる版の桁（major、minor、patch）を選ぶ。
+# Go のツールのリリース（手動で起動する）。対象と、上げる版の桁（major、minor、patch）を選ぶ。
 # 共通のワークフロー（go-module-release.yml）が、次の版の算出、承認（environment の release）、タグとリリースの作成、
 # linux/amd64 のバイナリ（agent-env-<対象>-linux-amd64.tar.gz）の添付を行う。
-# タグは Go のサブディレクトリのモジュールの慣習に合わせ、<ディレクトリ>/v<版>（例: envs/debian-pc/gateway/v1.2.3）になる。
+# タグは Go のサブディレクトリのモジュールの慣習に合わせ、<ディレクトリ>/v<版>（例: envs/debian-pc/gateway/v1.2.3、tools/tmux-viewer/v1.2.3）になる。
 # v2 以上に上げるときは、先に go.mod のモジュール名の末尾を /v<メジャー> にしておく（Go のモジュールの規則）。
 name: release
 
@@ -14,6 +14,7 @@ on:
         options:
           - gateway
           - webfetch
+          - tmux-viewer
       bump:
         description: 上げる版の桁
         type: choice
@@ -34,7 +35,8 @@ jobs:
       actions: read # environment に承認者が設定されているかを確かめる
     uses: Siroshun09/gh-actions-workflows/.github/workflows/go-module-release.yml@v1
     with:
-      module-dir: envs/debian-pc/${{ inputs.target }}
+      # tmux-viewer は環境に依存しないツール（tools/）、それ以外はこの PC 用（envs/debian-pc/）
+      module-dir: ${{ inputs.target == 'tmux-viewer' && 'tools' || 'envs/debian-pc' }}/${{ inputs.target }}
       bump: ${{ inputs.bump }}
       binary-name: agent-env-${{ inputs.target }}
       target-os: '["linux"]'

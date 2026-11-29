@@ -1,0 +1,38 @@
+# tools/ の Go のツール（環境に依存しないもの）のテストと静的検査。共通のワークフロー（Siroshun09/gh-actions-workflows）を使う。
+# 環境の検査（env-<name>.yml）はリリースしたバイナリを使うので、ツールのソースを変えても実行しない。
+# Go は go.mod の go の版を使う（Renovate が更新する）
+name: tools
+
+on:
+  pull_request:
+    paths:
+      - "tools/**"
+      - ".github/workflows/tools.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/**"
+      - ".github/workflows/tools.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-test:
+    strategy:
+      matrix:
+        module: [tmux-viewer]
+    uses: Siroshun09/gh-actions-workflows/.github/workflows/go-test.yml@v1
+    with:
+      working-dir: tools/${{ matrix.module }}
+  go-lint:
+    strategy:
+      matrix:
+        module: [tmux-viewer]
+    uses: Siroshun09/gh-actions-workflows/.github/workflows/go-lint.yml@v1
+    with:
+      working-dir: tools/${{ matrix.module }}

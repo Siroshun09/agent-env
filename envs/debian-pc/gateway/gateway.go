@@ -30,7 +30,7 @@ var tailnetPorts = map[string]string{
 var web embed.FS
 
 type upstreams struct {
-	term, llm, metrics, logs *url.URL
+	term, view, llm, metrics, logs *url.URL
 }
 
 // site は、1 つのオリジンで開く画面
@@ -54,10 +54,16 @@ func screens(up upstreams, m *metrics) map[string]site {
 	dash.Handle("GET /api/v1/query", metrics)
 	dash.Handle("GET /api/v1/query_range", metrics)
 
+	// ブラウザの端末。/view/ は、端末の内容を読むだけのページ（tmux-viewer）。
+	// どちらも、ブラウザの端末と同じパスワードを、中継先が求める
+	term := http.NewServeMux()
+	term.Handle("/", newProxy("term", up.term, m))
+	term.Handle("/view/", newProxy("view", up.view, m))
+
 	return map[string]site{
 		"":        {name: "index", handler: index, entry: "/"},
 		"dash":    {name: "dash", handler: dash, entry: "/"},
-		"term":    {name: "term", handler: newProxy("term", up.term, m), entry: "/"},
+		"term":    {name: "term", handler: term, entry: "/"},
 		"llm":     {name: "llm", handler: newLLMProxy(up.llm, m), entry: "/"},
 		"metrics": {name: "metrics", handler: metrics, entry: "/vmui/"},
 		"logs":    {name: "logs", handler: newProxy("logs", up.logs, m), entry: "/select/vmui/"},
