@@ -42,7 +42,9 @@ h1 { font-size: 15px; margin: 0; }
 .tabs { display: flex; gap: 2px; }
 .tabs button { font: inherit; color: var(--muted); background: none; border: none; border-bottom: 2px solid transparent; padding: 2px 8px; cursor: pointer; }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
-#targets { display: flex; flex-wrap: wrap; gap: 6px; }
+#targets { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+/* 画面には出さず、読み上げにだけ使う */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
 .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ng); }
 .chip.ok::before { background: var(--ok); }
@@ -50,7 +52,7 @@ h1 { font-size: 15px; margin: 0; }
 #status.error { color: var(--ng); }
 main { padding: 12px 16px 24px; }
 h2 { font-size: 13px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
-h2:first-child { margin-top: 0; }
+section:first-child > h2 { margin-top: 0; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px 4px; min-width: 0; }
@@ -70,9 +72,9 @@ h2:first-child { margin-top: 0; }
 <body>
 <header>
   <h1>監視の概要</h1>
-  <nav class="tabs" role="tablist" aria-label="表示する画面"></nav>
+  <div class="tabs" role="tablist" aria-label="表示する画面"></div>
   <div class="ranges" role="group" aria-label="表示期間"></div>
-  <div id="targets"></div>
+  <ul id="targets" aria-label="指標の取得先"></ul>
   <div id="status">読み込み中…</div>
 </header>
 <main id="main"></main>
@@ -207,6 +209,7 @@ function buildRanges() {
   const box = document.querySelector(".ranges");
   for (const [name, sec] of RANGES) {
     const b = document.createElement("button");
+    b.type = "button";
     b.textContent = name;
     b.setAttribute("aria-pressed", String(sec === range));
     b.onclick = () => {
@@ -219,42 +222,69 @@ function buildRanges() {
   }
 }
 
+// タブ（WAI-ARIA の Tabs の作法）。選んでいるタブだけを Tab キーで選べ、左右の矢印キー、Home、End でタブを移る
 function buildTabs() {
   const box = document.querySelector(".tabs");
-  for (const name of TABS) {
+  const buttons = TABS.map((name, i) => {
     const b = document.createElement("button");
+    b.type = "button";
+    b.id = `tab-${i}`;
     b.textContent = name;
     b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", String(name === tab));
-    b.onclick = () => {
-      tab = name;
-      try { localStorage.setItem("tab", name); } catch (e) { /* 無視 */ }
-      box.querySelectorAll("button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-      document.querySelectorAll("[data-tab]").forEach((x) => { x.hidden = x.dataset.tab !== tab; });
-      refresh();
-    };
-    box.append(b);
-  }
+    b.setAttribute("aria-controls", `tabpanel-${i}`);
+    b.onclick = () => select(name);
+    return b;
+  });
+  const select = (name) => {
+    tab = name;
+    try { localStorage.setItem("tab", name); } catch (e) { /* 無視 */ }
+    showTab();
+    refresh();
+  };
+  box.onkeydown = (e) => {
+    const i = TABS.indexOf(tab);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    const j = (next + TABS.length) % TABS.length;
+    select(TABS[j]);
+    buttons[j].focus();
+  };
+  box.append(...buttons);
+}
+
+// showTab は、選んでいるタブ（tab）とその中身だけを表示する
+function showTab() {
+  document.querySelectorAll('[role="tab"]').forEach((b) => {
+    const selected = b.textContent === tab;
+    b.setAttribute("aria-selected", String(selected));
+    b.tabIndex = selected ? 0 : -1;
+  });
+  document.querySelectorAll('[role="tabpanel"]').forEach((x) => { x.hidden = x.dataset.tab !== tab; });
 }
 
 function buildPanels() {
   const main = document.getElementById("main");
-  const pages = new Map(TABS.map((name) => {
+  const pages = new Map(TABS.map((name, i) => {
     const page = document.createElement("div");
+    page.id = `tabpanel-${i}`;
     page.setAttribute("role", "tabpanel");
+    page.setAttribute("aria-labelledby", `tab-${i}`);
     page.dataset.tab = name;
-    page.hidden = name !== tab;
     main.append(page);
     return [name, page];
   }));
   for (const sec of SECTIONS) {
+    // 見出しで区切るまとまり（名前は付けない。付けると、読み上げのランドマークが増えすぎる）
+    const group = document.createElement("section");
     const h = document.createElement("h2");
     h.textContent = sec.section;
     const grid = document.createElement("div");
     grid.className = "grid";
-    pages.get(sec.tab).append(h, grid);
+    group.append(h, grid);
+    pages.get(sec.tab).append(group);
     for (const def of sec.panels) {
-      const el = document.createElement("section");
+      const el = document.createElement("article");
       el.className = "panel";
       el.innerHTML = '<div class="panel-head"><h3></h3><span class="unit"></span><span class="desc"></span></div><div class="chart"></div>';
       el.querySelector("h3").textContent = def.title;
@@ -267,6 +297,7 @@ function buildPanels() {
       panels.push(p);
     }
   }
+  showTab();
 }
 
 function draw(p, xs, series) {
@@ -353,10 +384,16 @@ async function refresh() {
       box.replaceChildren(...res
         .sort((a, b) => `${a.metric.job}${a.metric.model}`.localeCompare(`${b.metric.job}${b.metric.model}`))
         .map((r) => {
-          const c = document.createElement("span");
-          c.className = r.value[1] === "1" ? "chip ok" : "chip";
+          const ok = r.value[1] === "1";
+          const c = document.createElement("li");
+          c.className = ok ? "chip ok" : "chip";
           c.textContent = r.metric.model || r.metric.job;
-          c.title = r.value[1] === "1" ? "取得できている" : "取得できない（llama のモデルは、読み込まれていないときもこうなる）";
+          c.title = ok ? "取得できている" : "取得できない（llama のモデルは、読み込まれていないときもこうなる）";
+          // 状態は色でも示すので、読み上げ用に文字でも添える
+          const state = document.createElement("span");
+          state.className = "visually-hidden";
+          state.textContent = ok ? "（取得できている）" : "（取得できない）";
+          c.append(state);
           return c;
         }));
     }).catch(() => { errors++; }),
