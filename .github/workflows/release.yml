@@ -1,0 +1,104 @@
+# この PC 用の Go のツールのリリース（手動で起動する）。対象と、上げる版の桁（major、minor、patch）を選ぶ。
+#   1. version: 同じ対象の最新のタグから次の版を決める（タグが無ければ 0.0.0 から上げる）
+#   2. release: 承認（environment の release）を待ってから、main の起動したコミットにタグを付けてリリースを作る
+#   3. build:   linux/amd64 のバイナリ（agent-env-<対象>-linux-amd64.tar.gz）をビルドし、リリースに添付する
+# タグは Go のサブディレクトリのモジュールの慣習に合わせ、<ディレクトリ>/v<版>（例: envs/debian-pc/gateway/v1.2.3）にする。
+# v2 以上に上げるときは、先に go.mod のモジュール名の末尾を /v<メジャー> にしておく（Go のモジュールの規則）。
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: リリースする対象
+        type: choice
+        options:
+          - gateway
+      bump:
+        description: 上げる版の桁
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.target }}
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      dir: ${{ steps.next.outputs.dir }}
+      tag: ${{ steps.next.outputs.tag }}
+      previous: ${{ steps.next.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # タグをすべて取る
+      - id: next
+        env:
+          TARGET: ${{ inputs.target }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          dir="envs/debian-pc/${TARGET}"
+          latest="$(git tag --list "${dir}/v*" | sed -nE "s|^${dir}/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p" | sort -V | tail -n 1)"
+          IFS=. read -r major minor patch <<< "${latest:-0.0.0}"
+          case "${BUMP}" in
+            major) major=$((major + 1)) minor=0 patch=0 ;;
+            minor) minor=$((minor + 1)) patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          # v2 以上は、モジュール名の末尾に /v<メジャー> が要る
+          module="$(sed -n 's/^module //p' "${dir}/go.mod")"
+          if (( major >= 2 )) && [[ "${module}" != */v${major} ]]; then
+            echo "::error::v${major} にするには、${dir}/go.mod のモジュール名（${module}）の末尾を /v${major} にしてください"
+            exit 1
+          fi
+          tag="${dir}/v${major}.${minor}.${patch}"
+          echo "次の版: ${tag}（前の版: ${latest:-なし}）" >> "${GITHUB_STEP_SUMMARY}"
+          {
+            echo "dir=${dir}"
+            echo "tag=${tag}"
+            echo "previous=${latest:+${dir}/v${latest}}"
+          } >> "${GITHUB_OUTPUT}"
+
+  release:
+    needs: version
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    # 承認する人は、リポジトリの設定（Environments の release）で決める
+    environment: release
+    permissions:
+      contents: write # タグとリリースを作る
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
+        run: |
+          # リリースノートは、同じ対象の前の版からの変更にする
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --title "${TAG}" \
+            --generate-notes ${PREVIOUS:+--notes-start-tag "${PREVIOUS}"}
+
+  build:
+    needs: [version, release]
+    permissions:
+      contents: write # リリースにバイナリを添付する
+    uses: Siroshun09/gh-actions-workflows/.github/workflows/go-release.yml@v1
+    with:
+      working-dir: ${{ needs.version.outputs.dir }}
+      go-filepath: .
+      binary-name: agent-env-${{ inputs.target }}
+      target-os: linux
+      target-arch: amd64
+      # CGO が有効な環境でもビルドの環境の glibc に依存しないよう、名前解決とユーザーの検索を Go の実装にして静的にリンクする
+      build-arguments: 'build -mod=readonly -trimpath -tags netgo,osusergo -ldflags="-s -w"'
+      tag-name: ${{ needs.version.outputs.tag }}

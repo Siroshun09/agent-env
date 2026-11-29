@@ -128,6 +128,16 @@
   },
   packageRules: [
     {
+      description: 'go.mod の go の版（CI とリリースのビルドに使う版）も、パッチまで上げる',
+      matchManagers: [
+        'gomod',
+      ],
+      matchDepTypes: [
+        'golang',
+      ],
+      rangeStrategy: 'bump',
+    },
+    {
       description: 'VictoriaMetrics と VictoriaLogs は保存形式に関わるので、自動マージせず人が確認する。出た直後の不具合を避けるため 3 日待ち、週 1 回にまとめる',
       matchDatasources: [
         'custom.victoriametrics',
