@@ -24,6 +24,7 @@ import (
 // 振り分け先のサービス。どれも PC 内の 127.0.0.1 だけで待ち受けている
 var defaultUpstreams = upstreams{
 	term:    &url.URL{Scheme: "http", Host: "127.0.0.1:7681"}, // ブラウザの端末（ttyd）
+	view:    &url.URL{Scheme: "http", Host: "127.0.0.1:7682"}, // 端末の内容を読むだけのページ（tmux-viewer）
 	llm:     &url.URL{Scheme: "http", Host: "127.0.0.1:8080"}, // ローカル LLM（llama-server）
 	metrics: &url.URL{Scheme: "http", Host: "127.0.0.1:8428"}, // 指標（VictoriaMetrics）
 	logs:    &url.URL{Scheme: "http", Host: "127.0.0.1:9428"}, // ログ（VictoriaLogs）

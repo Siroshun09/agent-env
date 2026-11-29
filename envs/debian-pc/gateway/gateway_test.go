@@ -93,10 +93,11 @@ func echo(name string) http.HandlerFunc {
 func testUpstreams(t *testing.T, up *url.URL) upstreams {
 	t.Helper()
 	if up != nil {
-		return upstreams{term: up, llm: up, metrics: up, logs: up}
+		return upstreams{term: up, view: up, llm: up, metrics: up, logs: up}
 	}
 	return upstreams{
 		term:    startUpstream(t, echo("term")),
+		view:    startUpstream(t, echo("view")),
 		llm:     startUpstream(t, echo("llm")),
 		metrics: startUpstream(t, echo("metrics")),
 		logs:    startUpstream(t, echo("logs")),
@@ -162,6 +163,10 @@ func TestRouting(t *testing.T) {
 		{"GET", "agent-box.localhost", "/", 200, "<title>agent-box</title>"},
 		{"GET", "agent-box.localhost:8700", "/other", 404, ""},
 		{"GET", "term.agent-box.localhost:8700", "/ws?x=1", 200, "term host=term.agent-box.localhost:8700 path=/ws query=x=1"},
+		// 端末の内容を読むだけのページ（/view/ の下だけ）
+		{"GET", "term.agent-box.localhost:8700", "/view/3", 200, "view host=term.agent-box.localhost:8700 path=/view/3"},
+		{"GET", "term.agent-box.localhost:8700", "/view", 307, `href="/view/"`},
+		{"GET", "term.agent-box.localhost:8700", "/viewer", 200, "term host=term.agent-box.localhost:8700 path=/viewer"},
 		{"GET", "llm.agent-box.localhost:8700", "/v1/models", 200, "llm host=127.0.0.1:"}, // TestLLMHost
 		{"GET", "metrics.agent-box.localhost:8700", "/vmui/", 200, "metrics host=metrics.agent-box.localhost:8700 path=/vmui/"},
 		{"GET", "logs.agent-box.localhost:8700", "/select/vmui/", 200, "logs host=logs.agent-box.localhost:8700 path=/select/vmui/"},
@@ -181,6 +186,7 @@ func TestRouting(t *testing.T) {
 		{"GET", "agent-box.example.ts.net", "/", 200, "<title>agent-box</title>"},
 		{"GET", "AGENT-BOX.example.ts.net:443", "/", 200, "<title>agent-box</title>"},
 		{"GET", "agent-box.example.ts.net:8443", "/ws", 200, "term host=agent-box.example.ts.net:8443 path=/ws"},
+		{"GET", "agent-box.example.ts.net:8443", "/view/", 200, "view host=agent-box.example.ts.net:8443 path=/view/"},
 		{"GET", "agent-box.example.ts.net:8444", "/", 200, "<title>監視の概要</title>"},
 		{"GET", "agent-box.example.ts.net:8445", "/v1/models", 200, "llm host=127.0.0.1:"},
 		{"GET", "agent-box.example.ts.net:8446", "/vmui/", 200, "metrics host=agent-box.example.ts.net:8446"},

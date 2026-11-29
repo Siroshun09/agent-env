@@ -1,0 +1,9 @@
+version: "2"
+linters:
+  exclusions:
+    # Close や fmt.Fprint などの戻り値は確かめない（golangci-lint の標準の除外）
+    presets:
+      - std-error-handling
+formatters:
+  enable:
+    - gofmt
