@@ -109,12 +109,12 @@
         '{"releases": [$map($[prerelease = false], function($r) { {"version": $r.tag_name, "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "victoria-logs-linux-amd64-" & $r.tag_name & ".tar.gz" and $type(digest) = "string"].digest, "sha256:")} })[digest]]}',
       ],
     },
-    go: {
-      // go.dev の配布物の一覧から、安定版の linux-amd64 版の SHA256（digest）を取り出す。公開日時は無い
-      defaultRegistryUrlTemplate: 'https://go.dev/dl/?mode=json&include=all',
+    'agent-env-gateway': {
+      // このリポジトリのリリースのうち、ゲートウェイのもの（タグ envs/debian-pc/gateway/v*）から、linux-amd64 版の SHA256（digest）を取り出す
+      defaultRegistryUrlTemplate: 'https://api.github.com/repos/Siroshun09/agent-env/releases?per_page=100',
       format: 'json',
       transformTemplates: [
-        '{"releases": [$[stable = true].{"version": $substringAfter(version, "go"), "digest": files[os = "linux" and arch = "amd64" and kind = "archive"].sha256}][digest]}',
+        '{"releases": [$map($[prerelease = false and $contains(tag_name, /^envs\\/debian-pc\\/gateway\\/v/)], function($r) { {"version": $substringAfter($r.tag_name, "envs/debian-pc/gateway/"), "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "agent-env-gateway-linux-amd64.tar.gz" and $type(digest) = "string"].digest, "sha256:")} })[digest]]}',
       ],
     },
     ttyd: {
@@ -160,9 +160,9 @@
       ],
     },
     {
-      description: 'Go の配布物の一覧には公開日時が無いので待機期間を設けない（標準ライブラリのセキュリティ修正を早く入れる）',
+      description: 'ゲートウェイは自分でリリースするので、待機期間を設けずにすぐ反映する',
       matchDatasources: [
-        'custom.go',
+        'custom.agent-env-gateway',
       ],
       minimumReleaseAge: null,
     },

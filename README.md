@@ -35,7 +35,7 @@ envs/debian-pc/                Debian 13 の実 PC
   bootstrap.sh                 PC をセットアップする（冪等）
   apply.sh                     main の変更を、確認・承認したうえで PC に反映する
   packages.txt                 インストールするパッケージ
-  tools.conf                   apt で入らないツール（ttyd、llama.cpp、Go など）とローカル LLM のモデルのバージョンとハッシュ
+  tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイなど）とローカル LLM のモデルのバージョンとハッシュ
   gateway/                     Mac のブラウザから PC 内の画面を開くための入口（Go）と、一覧・監視の概要のページ
   ci/                          CI の検査スクリプト（bootstrap のテストは、コンテナを起動する container.sh と、検査ごとの check-*.sh）
   system/                      systemd ユニット、apt の設定とリポジトリ、エージェントのツールの管理者用の設定、GitHub のトークンの使い分けと git のフック
@@ -154,7 +154,9 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
 - 画面ごとにホスト名（オリジン）を分けているので、ある画面に不具合（XSS など）があっても、ほかの画面（端末など）はブラウザが守ります。
 - ゲートウェイは、知らないホスト名（DNS リバインディング）、別のサイトのページからのリクエスト、別のサイトのページへの埋め込みを拒否します。別のサイトのページから PC 内の画面を読んだり操作したりはできません。
 - `*.localhost`（`agent-box.localhost` とその下）は、Chrome と Firefox はブラウザ自身が 127.0.0.1 に解決します。Safari で開けない場合は、Mac の `/etc/hosts` に `127.0.0.1 agent-box.localhost term.agent-box.localhost dash.agent-box.localhost llm.agent-box.localhost metrics.agent-box.localhost logs.agent-box.localhost` を追加してください。
-- ゲートウェイは Go の標準ライブラリだけで書いていて、bootstrap が `tools.conf` で固定した Go でビルドします（agent ユーザーが書き換えられる mise の Go は使いません）。Go の更新（Renovate の PR）には標準ライブラリのセキュリティ修正が含まれるので、放置せずに反映してください。
+- ゲートウェイは Go の標準ライブラリだけで書いています。bootstrap は、このリポジトリのリリースの linux-amd64 版のバイナリを、`tools.conf` のバージョンと SHA256 で固定して置きます（PC では Go を使いません）。
+  - ゲートウェイの変更は、main にマージしてリリースしたあと、Renovate の `tools.conf` の更新 PR をマージすると PC に反映されます。bootstrap のテスト（CI）が使うのも、`tools.conf` のリリースです。
+  - Go の更新（go.mod の `go` の版の Renovate の PR）には標準ライブラリのセキュリティ修正が含まれるので、マージしたらリリースし直してください。
 - ゲートウェイの CI（テストと golangci-lint）とリリースには、共通のワークフロー（[Siroshun09/gh-actions-workflows](https://github.com/Siroshun09/gh-actions-workflows)）を使います。Go は go.mod の `go` の版です（Renovate が更新します）。
 - リリースは、Actions の「release」ワークフローを手動で起動し、対象と上げる桁（major、minor、patch）を選びます（`.github/workflows/release.yml`）。
   - 次の版は、同じ対象の最新のタグから決まります。タグは Go の慣習に合わせて `envs/debian-pc/gateway/v1.2.3` の形です。
@@ -213,7 +215,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 ### Debian とツールの更新（自動）
 セキュリティ更新などは `unattended-upgrades` が毎日自動で適用します。再起動が必要な場合は 04:30 に自動で再起動しますが、ログイン中のユーザーがいるときは再起動しません。その場合は `/run/reboot-required` が残るので、作業の区切りで `sudo reboot` してください。
 
-Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、Go のバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
+Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、ゲートウェイのバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
 
 ### このリポジトリの変更（手動）
 `main` にマージしただけでは PC は変わりません。PC に反映するには、管理者が次を実行します。

@@ -79,5 +79,6 @@ test "$(gw_code term.agent-box.localhost:8700 / -u "agent:${TERMINAL_PASSWORD}")
 # tailnet では、ログインに加えて、ttyd 自身もパスワードを求める
 test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}")" = 401
 test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}" -u "agent:${TERMINAL_PASSWORD}")" = 200
-# ビルドに使った Go を記録している（Go かソースが変わったときだけビルドし直すため）
-grep -q "^$(sed -n 's/^GO_SHA256=//p' /src/envs/debian-pc/tools.conf) " /usr/local/lib/agent-env/agent-env-gateway.stamp
+# 置いたゲートウェイの配布物を記録している（tools.conf が変わったときだけ置き直すため）。ソースから作っていたときの Go は消えている
+grep -qx "$(sed -n 's/^GATEWAY_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-gateway.sha256
+test ! -e /usr/local/lib/agent-env/go
