@@ -173,10 +173,14 @@ func TestRouting(t *testing.T) {
 		{"GET", "dash.agent-box.localhost:8700", "/", 200, "<title>監視の概要</title>"},
 		{"GET", "dash.agent-box.localhost:8700", "/api/v1/query?query=up", 200, "metrics host=dash.agent-box.localhost:8700 path=/api/v1/query query=query=up"},
 		{"GET", "dash.agent-box.localhost:8700", "/api/v1/query_range?query=up", 200, "metrics host=dash.agent-box.localhost:8700 path=/api/v1/query_range"},
-		// 概要ページからは、問い合わせ（読み取り）以外の API は使えない
+		// 概要ページからは、問い合わせと集計（読み取り）以外の API は使えない
 		{"POST", "dash.agent-box.localhost:8700", "/api/v1/query", 405, ""},
 		{"GET", "dash.agent-box.localhost:8700", "/api/v1/admin/tsdb/delete_series", 404, ""},
 		{"GET", "dash.agent-box.localhost:8700", "/api/v1/import", 404, ""},
+		{"GET", "dash.agent-box.localhost:8700", "/select/logsql/stats_query_range?query=x", 200, "logs host=dash.agent-box.localhost:8700 path=/select/logsql/stats_query_range query=query=x"},
+		{"POST", "dash.agent-box.localhost:8700", "/select/logsql/stats_query_range", 405, ""},
+		{"GET", "dash.agent-box.localhost:8700", "/select/logsql/query?query=*", 404, ""},
+		{"GET", "dash.agent-box.localhost:8700", "/delete/run_task", 404, ""},
 		// 知らないホスト名（DNS リバインディング）と IP アドレス
 		{"GET", "evil.example:8700", "/", 421, ""},
 		{"GET", "term.agent-box.localhost.evil.example:8700", "/", 421, ""},

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ゲートウェイとブラウザの端末を、ユニットの ExecStart で起動して確認する。VictoriaMetrics（monitoring-up が起動している）は、ゲートウェイの指標の取得と、概要ページの問い合わせの確認に使う。
+# ゲートウェイとブラウザの端末を、ユニットの ExecStart で起動して確認する。VictoriaMetrics と VictoriaLogs（monitoring-up が起動している）は、ゲートウェイの指標の取得と、概要ページの問い合わせの確認に使う。
 # Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 # terminal.env は bootstrap が作るので、shellcheck からは見えない
 # shellcheck disable=SC1091
@@ -51,12 +51,17 @@ grep -q 'msg="login failed"' /tmp/gateway.log
 # VictoriaMetrics がゲートウェイから指標を取得できること（最初の取得まで最大 30 秒）
 # VictoriaMetrics がゲートウェイから指標を取得できること
 wait_query vm_query 'up{job="gateway"} == 1' '"job":"gateway"'
-# 概要ページ（dashboard.html）: どの問い合わせも文法が正しいこと（ゲートウェイ経由で問い合わせる）
-python3 -c 'import json, re, sys; html = open(sys.argv[1]).read(); m = re.search(r"<script type=\"application/json\" id=\"panels\">(.*?)</script>", html, re.S); print("\n".join(s["expr"] for sec in json.loads(m.group(1)) for p in sec["panels"] for s in p["series"]))' \
+# 概要ページ（dashboard.html）: どの問い合わせも文法が正しいこと。
+# VictoriaMetrics はゲートウェイ経由で、VictoriaLogs の集計は直接問い合わせる（ここで動くゲートウェイは tools.conf のリリースで、
+# 中継する経路はリポジトリの版と違うことがある。経路はゲートウェイのテストで確認する）。
+# 1 行に 1 つ、問い合わせの URL と問い合わせをタブで区切って書き出す
+python3 -c 'import json, re, sys; html = open(sys.argv[1]).read(); m = re.search(r"<script type=\"application/json\" id=\"panels\">(.*?)</script>", html, re.S); print("\n".join(("http://127.0.0.1:9428/select/logsql/stats_query_range\t" + s["logs"]) if "logs" in s else ("http://127.0.0.1:8700/api/v1/query_range\t" + s["expr"]) for sec in json.loads(m.group(1)) for p in sec["panels"] for s in p["series"]))' \
   /src/envs/debian-pc/gateway/web/dashboard.html > /tmp/dash-exprs
-test "$(wc -l < /tmp/dash-exprs)" -ge 10
-while IFS= read -r q; do
-  r="$(curl -s -G -H 'Host: dash.agent-box.localhost:8700' http://127.0.0.1:8700/api/v1/query_range --data-urlencode "query=${q}" -d start=-1h -d step=30s)"
+test "$(grep -c '/api/v1/' /tmp/dash-exprs)" -ge 10
+test "$(grep -c '/select/logsql/' /tmp/dash-exprs)" -ge 5
+now="$(date +%s)"
+while IFS=$'\t' read -r url q; do
+  r="$(curl -s -G -H 'Host: dash.agent-box.localhost:8700' "${url}" --data-urlencode "query=${q}" -d start=$((now - 3600)) -d end="${now}" -d step=60s)"
   jq -e '.status == "success"' <<< "${r}" > /dev/null || { echo "${q}: ${r}"; exit 1; }
 done < /tmp/dash-exprs
 # Mac のブラウザから接続するためのサービス（systemd は動いていないので、ユニットの検証と、ブラウザの端末の単体起動）

@@ -216,7 +216,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 | ゲートウェイ（リクエスト、拒否、tailnet のログイン、振り分け先への接続の失敗の数） | ゲートウェイの内部用の入口（127.0.0.1:8702 の `/metrics`。tailscale serve にもほかの入口にも載せないので、PC の外からは届かない） | VictoriaMetrics が 30 秒ごとに取りに行く。拒否とログインの失敗は、送信元（tailnet での IP）とともに `journalctl -u agent-env-gateway` にも残る |
 | Claude Code と Codex の利用状況（`-a` なしの `local-llm` は Codex を通さないので、ローカル LLM の指標だけに表れる） | 管理者用の設定で OpenTelemetry を有効にし、エージェントから送る | 指標（トークン数、所要時間など）は VictoriaMetrics、イベント（API の呼び出し、ツールの実行など）は VictoriaLogs |
 
-- 主要な指標（CPU、メモリ、ディスク、GPU、ローカル LLM、エージェント、ゲートウェイ）は、`ssh -N agent-box` を実行したまま http://dash.agent-box.localhost を開くと 1 ページで見られます（30 秒ごとに更新）。ページは `envs/debian-pc/gateway/web/dashboard.html` で、グラフの描画には uPlot を jsDelivr から読み込みます（版と SRI ハッシュで固定）。
+- 主要な指標（CPU、メモリ、ディスク、GPU、ローカル LLM、エージェント、Claude Code のイベント、ゲートウェイ）は、`ssh -N agent-box` を実行したまま http://dash.agent-box.localhost を開くと 1 ページで見られます（30 秒ごとに更新）。ページは `envs/debian-pc/gateway/web/dashboard.html` で、グラフの描画には uPlot を jsDelivr から読み込みます（版と SRI ハッシュで固定）。
 - 細かく調べるとき（範囲の拡大、任意のクエリ）は、指標は http://metrics.agent-box.localhost/vmui/ 、ログは http://logs.agent-box.localhost/select/vmui/ を使います。
 - 指標は 90 日、ログは 30 日（上限 5GiB）保存します。ディスクの空きが 5GiB を下回ると書き込みを止めます。メモリと CPU の使用には上限を設け、エージェントと llama-server を優先します。
 - プロンプトと応答の本文、ツールの引数と出力（コマンドの内容など）は記録しません（Codex は既定で送ってくるので、VictoriaLogs が受け取るときに捨てます）。Claude Code のイベントには、ログインしているアカウントのメールアドレスと組織 ID が含まれます（PC の中だけに保存されます）。
