@@ -15,6 +15,24 @@ log() { printf '\n==> %s [%d 秒]\n' "$*" "${SECONDS}"; }
 umask 022
 [[ $EUID -eq 0 ]] || { echo "root で実行してください" >&2; exit 1; }
 
+# 配布物（tar.gz）を SHA256 で検証し、中の実行ファイルを /usr/local/bin に置く。前回と同じ配布物なら何もしない。
+# 置き換えたら、1 つ目の引数の名前の変数を true にする（呼び出し側が、サービスを再起動するかの判断に使う）
+install_release_bin() { # <変数名> <置く名前> <URL> <SHA256> <tar 内のパス>
+  local changed="$1" name="$2" url="$3" sha256="$4" member="$5" stamp="/usr/local/lib/agent-env/${2}.sha256" tmp
+  if [[ -x "/usr/local/bin/${name}" && "$(cat "${stamp}" 2>/dev/null || true)" == "${sha256}" ]]; then
+    return 0
+  fi
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "${tmp}/a.tar.gz" "${url}"
+  echo "${sha256}  ${tmp}/a.tar.gz" | sha256sum -c --quiet -
+  tar -xzf "${tmp}/a.tar.gz" -C "${tmp}" --no-same-owner "${member}"
+  install -m 0755 "${tmp}/${member}" "/usr/local/bin/${name}"
+  install -d -m 0755 /usr/local/lib/agent-env
+  echo "${sha256}" > "${stamp}"
+  rm -rf "${tmp}"
+  printf -v "${changed}" true
+}
+
 log "apt リポジトリ（Debian 以外）"
 export DEBIAN_FRONTEND=noninteractive
 # HTTPS のリポジトリを読むには ca-certificates が先に要る
@@ -260,31 +278,14 @@ if [[ -d /run/systemd/system ]]; then
 fi
 
 log "監視（VictoriaMetrics、VictoriaLogs、node_exporter）"
-# 配布物（tar.gz）を SHA256 で検証し、中の実行ファイルを /usr/local/bin に置く。前回と同じ配布物なら何もしない。
-# 置き換えたら monitoring_changed を true にする
 monitoring_changed=false
-install_release_bin() { # <置く名前> <URL> <SHA256> <tar 内のパス>
-  local name="$1" url="$2" sha256="$3" member="$4" stamp="/usr/local/lib/agent-env/${1}.sha256" tmp
-  if [[ -x "/usr/local/bin/${name}" && "$(cat "${stamp}" 2>/dev/null || true)" == "${sha256}" ]]; then
-    return 0
-  fi
-  tmp="$(mktemp -d)"
-  curl -fsSL -o "${tmp}/a.tar.gz" "${url}"
-  echo "${sha256}  ${tmp}/a.tar.gz" | sha256sum -c --quiet -
-  tar -xzf "${tmp}/a.tar.gz" -C "${tmp}" --no-same-owner "${member}"
-  install -m 0755 "${tmp}/${member}" "/usr/local/bin/${name}"
-  install -d -m 0755 /usr/local/lib/agent-env
-  echo "${sha256}" > "${stamp}"
-  rm -rf "${tmp}"
-  monitoring_changed=true
-}
-install_release_bin node_exporter \
+install_release_bin monitoring_changed node_exporter \
   "https://github.com/prometheus/node_exporter/releases/download/${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION#v}.linux-amd64.tar.gz" \
   "${NODE_EXPORTER_SHA256}" "node_exporter-${NODE_EXPORTER_VERSION#v}.linux-amd64/node_exporter"
-install_release_bin victoria-metrics \
+install_release_bin monitoring_changed victoria-metrics \
   "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/${VICTORIA_METRICS_VERSION}/victoria-metrics-linux-amd64-${VICTORIA_METRICS_VERSION}.tar.gz" \
   "${VICTORIA_METRICS_SHA256}" victoria-metrics-prod
-install_release_bin victoria-logs \
+install_release_bin monitoring_changed victoria-logs \
   "https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/${VICTORIA_LOGS_VERSION}/victoria-logs-linux-amd64-${VICTORIA_LOGS_VERSION}.tar.gz" \
   "${VICTORIA_LOGS_SHA256}" victoria-logs-prod
 # 削除などの管理用 API の鍵（初回だけ生成する。確認: sudo cat /etc/agent-env/monitoring-admin.key）
@@ -349,33 +350,13 @@ for u in "${UNITS[@]}"; do
 done
 systemctl enable "${UNITS[@]}"
 
-# ゲートウェイ（gateway/）を、tools.conf で固定した Go でビルドする。
-# root がビルドするので、agent ユーザーが書き換えられる Go（mise）は使わない。Go かソースが変わったときだけビルドする
-go_root=/usr/local/lib/agent-env/go
-install -d -m 0755 /usr/local/lib/agent-env
-if [[ "$(cat "${go_root}.sha256" 2>/dev/null || true)" != "${GO_SHA256}" ]]; then
-  tmp="$(mktemp -d)"
-  curl -fsSL -o "${tmp}/go.tar.gz" "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
-  echo "${GO_SHA256}  ${tmp}/go.tar.gz" | sha256sum -c --quiet -
-  rm -rf "${go_root}"
-  install -d -m 0755 "${go_root}"
-  tar -xzf "${tmp}/go.tar.gz" -C "${go_root}" --strip-components=1 --no-same-owner
-  echo "${GO_SHA256}" > "${go_root}.sha256"
-  rm -rf "${tmp}"
-fi
-gateway_stamp=/usr/local/lib/agent-env/agent-env-gateway.stamp
-gateway_src="$(cd "${ENV_DIR}/gateway" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+# ゲートウェイ（gateway/）は、このリポジトリのリリース（release ワークフロー）でビルドしたものを使う
 gateway_changed=false
-if [[ ! -x /usr/local/bin/agent-env-gateway || "$(cat "${gateway_stamp}" 2>/dev/null || true)" != "${GO_SHA256} ${gateway_src}" ]]; then
-  tmp="$(mktemp -d)"
-  # 依存は標準ライブラリだけなので、ネットワークは使わない（GOPROXY=off）
-  env -C "${ENV_DIR}/gateway" GOTOOLCHAIN=local GOPROXY=off CGO_ENABLED=0 GOCACHE="${tmp}/cache" GOPATH="${tmp}/gopath" \
-    "${go_root}/bin/go" build -trimpath -buildvcs=false -o "${tmp}/agent-env-gateway" .
-  install -m 0755 "${tmp}/agent-env-gateway" /usr/local/bin/agent-env-gateway
-  echo "${GO_SHA256} ${gateway_src}" > "${gateway_stamp}"
-  rm -rf "${tmp}"
-  gateway_changed=true
-fi
+install_release_bin gateway_changed agent-env-gateway \
+  "https://github.com/Siroshun09/agent-env/releases/download/envs/debian-pc/gateway/${GATEWAY_VERSION}/agent-env-gateway-linux-amd64.tar.gz" \
+  "${GATEWAY_SHA256}" agent-env-gateway
+# 以前はソースからビルドしていた。そのときの Go と記録を消す（次回以降は不要）
+rm -rf /usr/local/lib/agent-env/go /usr/local/lib/agent-env/go.sha256 /usr/local/lib/agent-env/agent-env-gateway.stamp
 
 # systemd が動いている（コンテナでの検査ではない）なら、止まっていれば起動する。
 # 端末は動作中なら再起動しない（作業中のセッションを切らないため）。ユニットの変更は次の再起動で反映される。

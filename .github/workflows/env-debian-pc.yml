@@ -49,7 +49,7 @@ jobs:
         run: ci/check-dashboard-sri.sh
 
   # ゲートウェイ（gateway/）のテストと静的検査。共通のワークフロー（Siroshun09/gh-actions-workflows）を使う。
-  # Go は go.mod の toolchain の版を使う（Renovate が更新する）
+  # Go は go.mod の go の版を使う（Renovate が更新する）
   gateway-test:
     uses: Siroshun09/gh-actions-workflows/.github/workflows/go-test.yml@v1
     with:
