@@ -228,7 +228,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 ### Debian とツールの更新（自動）
 セキュリティ更新などは `unattended-upgrades` が毎日自動で適用します。再起動が必要な場合は 04:30 に自動で再起動しますが、ログイン中のユーザーがいるときは再起動しません。その場合は `/run/reboot-required` が残るので、作業の区切りで `sudo reboot` してください。
 
-修正がまだ出ていない脆弱性は、Actions の「cve/debian-pc」ワークフローが毎日調べます。CI のコンテナに定義どおりにパッケージを入れて Debian Security Tracker と照らし合わせ、未修正の CVE を Debian の判断（未評価・修正待ち、軽微、影響なし）で分けてジョブの概要に出し、前日から増減があれば Discord に通知します（Webhook の URL はリポジトリのシークレット `DISCORD_WEBHOOK_URL`）。カーネル、NVIDIA ドライバー、ファームウェアはコンテナに入らないので対象外です。
+修正がまだ出ていない脆弱性は、Actions の「cve/debian-pc」ワークフローが毎日調べます。CI のコンテナに定義どおりにパッケージを入れて Debian Security Tracker と照らし合わせ、未修正の CVE を Debian の判断（未評価・修正待ち、軽微、影響なし）で分けてジョブの概要に出し、前日から増減があれば Discord に通知します（Webhook の URL は環境 `discord` のシークレット `DISCORD_WEBHOOK_URL`。環境の Deployment branches を `main` だけに限ってください）。カーネル、NVIDIA ドライバー、ファームウェアはコンテナに入らないので対象外です。
 
 Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、ゲートウェイ、webfetch、tmux-viewer のバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
 
