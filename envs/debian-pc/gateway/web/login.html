@@ -24,11 +24,11 @@
 <body>
 <main>
   <h1>agent-box</h1>
-  <p id="failed" hidden>ユーザー名かパスワードが違います</p>
+  <p id="failed" role="alert" hidden>ユーザー名かパスワードが違います</p>
   <form method="post" action="/login">
-    <label>ユーザー名<input name="user" autocomplete="username" value="agent" required></label>
+    <label>ユーザー名<input name="user" type="text" autocomplete="username" value="agent" required></label>
     <label>パスワード<input name="password" type="password" autocomplete="current-password" required autofocus></label>
-    <button>ログイン</button>
+    <button type="submit">ログイン</button>
   </form>
 </main>
 <script>
