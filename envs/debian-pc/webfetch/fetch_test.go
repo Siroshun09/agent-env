@@ -18,6 +18,7 @@ func TestIsPublic(t *testing.T) {
 	for _, addr := range []string{
 		"127.0.0.1", "127.1.2.3", "::1", "::ffff:127.0.0.1", "0.0.0.0", "::",
 		"10.0.0.1", "172.16.0.1", "192.168.1.1", "::ffff:192.168.1.1", "fd7a:115c:a1e0::1",
+		"100.64.0.1", "100.100.100.100", "100.127.255.254", "::ffff:100.101.102.103",
 		"169.254.169.254", "fe80::1", "224.0.0.1", "ff02::1", "255.255.255.255",
 	} {
 		if isPublic(netip.MustParseAddr(addr)) {
@@ -67,6 +68,18 @@ func TestFetch(t *testing.T) {
 		case "/long":
 			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprint(w, strings.Repeat("あ", maxChars)+"いう")
+		case "/sjis":
+			w.Header().Set("Content-Type", "text/plain; charset=Shift_JIS")
+			fmt.Fprint(w, "\x93\xfa\x96\x7b\x8c\xea") // 日本語
+		case "/eucjp":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<meta charset="EUC-JP"><p>`+"\xc6\xfc\xcb\xdc\xb8\xec</p>") // 日本語
+		case "/full":
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprint(w, strings.Repeat("a", maxBody))
+		case "/large":
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprint(w, strings.Repeat("a", maxBody+1))
 		case "/image":
 			w.Header().Set("Content-Type", "image/png")
 		case "/redirect":
@@ -88,12 +101,18 @@ func TestFetch(t *testing.T) {
 		{"/missing", 0, "Status: 404 Not Found\n\n404 page not found"},
 		{"/long", 0, "Showing characters 0-20000 of 20002. Call again with offset=20000 to read more.\n\nあ"},
 		{"/long", 20000, "Status: 200 OK\n\nいう"},
+		{"/sjis", 0, "\n\n日本語"},
+		{"/eucjp", 0, "\n\n日本語"},
+		{"/large", 0, "Status: 200 OK\nThe page is larger than 4194304 bytes; only the beginning was read.\nShowing characters 0-20000 of 4194304."},
 	}
 	for _, tt := range tests {
 		got, err := fetch(localClient(), srv.URL+tt.path, tt.offset)
 		if err != nil || !strings.Contains(got, tt.want) {
 			t.Errorf("%s (offset %d): got %q, %v, want containing %q", tt.path, tt.offset, got, err, tt.want)
 		}
+	}
+	if got, err := fetch(localClient(), srv.URL+"/full", 0); err != nil || strings.Contains(got, "larger than") {
+		t.Errorf("/full: got %.100q, %v", got, err)
 	}
 	if _, err := fetch(localClient(), srv.URL+"/image", 0); err == nil || !strings.Contains(err.Error(), "unsupported content type") {
 		t.Errorf("/image: got %v", err)

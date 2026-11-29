@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/html/charset"
 )
 
 const (
@@ -41,10 +43,13 @@ func newClient(allow func(netip.Addr) bool) *http.Client {
 	}
 }
 
-// isPublic は、インターネット上のアドレス（loopback、プライベート、リンクローカル、マルチキャストなどでない）なら true を返す
+// cgnat は、ISP の共有アドレス（100.64.0.0/10）。Tailscale が tailnet の機器に割り当てる
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// isPublic は、インターネット上のアドレス（loopback、プライベート、tailnet、リンクローカル、マルチキャストなどでない）なら true を返す
 func isPublic(a netip.Addr) bool {
 	a = a.Unmap() // ::ffff:127.0.0.1 なども IPv4 として調べる
-	return a.IsGlobalUnicast() && !a.IsPrivate()
+	return a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a)
 }
 
 // fetch は、url のページを取得し、offset 文字目からの本文をテキストで返す
@@ -61,13 +66,23 @@ func fetch(c *http.Client, url string, offset int) (string, error) {
 		return "", err
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
+	// 上限を超えたかを知るため、1 バイト多く読む
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil {
 		return "", err
 	}
+	truncated := len(body) > maxBody
+	body = body[:min(len(body), maxBody)]
 
-	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	text := string(body)
+	contentType := res.Header.Get("Content-Type")
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	// Shift_JIS などのページも UTF-8 にする（Content-Type、BOM、HTML の meta から文字コードを決める）
+	enc, _, _ := charset.DetermineEncoding(body, contentType)
+	decoded, err := enc.NewDecoder().Bytes(body)
+	if err != nil {
+		return "", err
+	}
+	text := string(decoded)
 	switch {
 	case mediaType == "text/html":
 		if text, err = htmlToText(text, res.Request.URL); err != nil {
@@ -78,15 +93,19 @@ func fetch(c *http.Client, url string, offset int) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported content type %q (only text is supported)", mediaType)
 	}
-	return page(res, strings.ToValidUTF8(text, "�"), offset), nil
+	return page(res, strings.ToValidUTF8(text, "�"), offset, truncated), nil
 }
 
-// page は、取得した結果の見出し（URL など）と、offset 文字目から最大 maxChars 文字の本文を返す
-func page(res *http.Response, text string, offset int) string {
+// page は、取得した結果の見出し（URL など）と、offset 文字目から最大 maxChars 文字の本文を返す。
+// truncated は、本文が maxBody を超えて、途中までしか読んでいないこと
+func page(res *http.Response, text string, offset int, truncated bool) string {
 	runes := []rune(text)
 	start := min(max(offset, 0), len(runes))
 	end := min(start+maxChars, len(runes))
 	header := fmt.Sprintf("URL: %s\nStatus: %s\n", res.Request.URL, res.Status)
+	if truncated {
+		header += fmt.Sprintf("The page is larger than %d bytes; only the beginning was read.\n", maxBody)
+	}
 	if end < len(runes) {
 		header += fmt.Sprintf("Showing characters %d-%d of %d. Call again with offset=%d to read more.\n", start, end, len(runes), end)
 	}
