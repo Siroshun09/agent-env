@@ -55,6 +55,9 @@ if ! id "${AGENT_USER}" >/dev/null 2>&1; then
 fi
 # sudo は付与しない。root が必要なもの（apt パッケージやツールの導入）はこのリポジトリに書く。
 # rootless podman 用の subuid/subgid は、uidmap が入っているので useradd が割り当てる。
+# owner は agent にパスワード無しで切り替えられる（ssh -t agent-box sudo -iu agent）。書式を確かめてから置く
+visudo -cqf "${ENV_DIR}/system/sudo/agent-env-owner"
+install -m 0440 "${ENV_DIR}/system/sudo/agent-env-owner" /etc/sudoers.d/agent-env-owner
 
 # shellcheck disable=SC1091 # 変数を定義するだけのファイル
 source "${ENV_DIR}/tools.conf"

@@ -22,6 +22,11 @@ test -f /etc/claude-code/managed-settings.json
 su - agent -c 'test "$(readlink ~/.tmux.conf)" = dotfiles/.tmux.conf && test "$(readlink ~/.bashrc)" = dotfiles/.bashrc'
 su - agent -c 'tmux -L ci -f /dev/null new-session -d && tmux -L ci source-file ~/.tmux.conf && tmux -L ci kill-server'
 infocmp tmux-256color >/dev/null
+# owner はパスワード無しで agent になれるが、root にはなれない（CI のコンテナには owner がいないので作る）
+id owner >/dev/null 2>&1 || useradd owner
+runuser -u owner -- sudo -n -iu agent whoami | grep -qx agent
+if runuser -u owner -- sudo -n true 2>/dev/null; then exit 1; fi
+if runuser -u agent -- sudo -n -u owner true 2>/dev/null; then exit 1; fi
 # mise のグローバルの言語ツールと Codex CLI
 su - agent -c 'java -version && go version && node --version && pnpm --version && codex --version'
 # Codex のサンドボックス用の bubblewrap と、ローカル LLM に依頼するコマンド（サーバーが無ければすぐ失敗する）

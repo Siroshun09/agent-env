@@ -1,0 +1,3 @@
+# 管理者（owner）が agent ユーザーになるとき（sudo -iu agent）だけ、パスワードを省く。
+# root になるとき（sudo -i など）は今までどおりパスワードが要る。agent から owner や root へは切り替えられない
+owner ALL=(agent) NOPASSWD: ALL
