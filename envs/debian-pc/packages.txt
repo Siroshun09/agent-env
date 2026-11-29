@@ -32,6 +32,8 @@ passt
 # Mac などからのリモート管理（ssh owner@agent-box.local）
 openssh-server
 avahi-daemon
+# owner の sudo（インストーラーでも入る。sudoers の書式の確認に visudo を使う）
+sudo
 # agent と llama から LAN・tailnet への通信を止める（system/network/egress.nft）
 nftables
 # 外出先からの SSH（普段は切断しておき、使うときだけ管理者が接続する）
