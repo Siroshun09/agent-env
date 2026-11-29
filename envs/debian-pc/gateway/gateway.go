@@ -44,15 +44,17 @@ type site struct {
 // screens は、画面の名前（"" は一覧のページ）ごとの画面を返す（scheme は呼び出し側で決める）
 func screens(up upstreams, m *metrics) map[string]site {
 	metrics := newProxy("metrics", up.metrics, m)
+	logs := newProxy("logs", up.logs, m)
 
 	index := http.NewServeMux()
 	index.Handle("GET /{$}", page("web/index.html"))
 
-	// 監視の概要ページ。VictoriaMetrics の問い合わせ（読み取り）だけを同じオリジンで中継する
+	// 監視の概要ページ。VictoriaMetrics の問い合わせと、VictoriaLogs の集計（どちらも読み取り）だけを同じオリジンで中継する
 	dash := http.NewServeMux()
 	dash.Handle("GET /{$}", page("web/dashboard.html"))
 	dash.Handle("GET /api/v1/query", metrics)
 	dash.Handle("GET /api/v1/query_range", metrics)
+	dash.Handle("GET /select/logsql/stats_query_range", logs)
 
 	// ブラウザの端末。/view/ は、端末の内容を読むだけのページ（tmux-viewer）。
 	// どちらも、ブラウザの端末と同じパスワードを、中継先が求める
@@ -66,7 +68,7 @@ func screens(up upstreams, m *metrics) map[string]site {
 		"term":    {name: "term", handler: term, entry: "/"},
 		"llm":     {name: "llm", handler: newLLMProxy(up.llm, m), entry: "/"},
 		"metrics": {name: "metrics", handler: metrics, entry: "/vmui/"},
-		"logs":    {name: "logs", handler: newProxy("logs", up.logs, m), entry: "/select/vmui/"},
+		"logs":    {name: "logs", handler: logs, entry: "/select/vmui/"},
 	}
 }
 

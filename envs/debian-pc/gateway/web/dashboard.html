@@ -1,8 +1,12 @@
 <!doctype html>
 <!--
   監視の概要ページ。ゲートウェイ（../main.go）が http://dash.agent-box.localhost で配信し、
-  同じオリジンで中継する VictoriaMetrics の問い合わせ（/api/v1/query、/api/v1/query_range）からデータを取る。
+  同じオリジンで中継する VictoriaMetrics の問い合わせ（/api/v1/query、/api/v1/query_range）と、
+  VictoriaLogs の集計（/select/logsql/stats_query_range）からデータを取る。
   パネルは下の id="panels" の JSON で定義する（CI がこの JSON の問い合わせを検査する）。
+  系列の expr は VictoriaMetrics の問い合わせ、logs は VictoriaLogs の集計（stats で終わる LogsQL）。
+  perHour は件数を 1 時間あたりに直す。パネルの buckets は横軸の区間の数（既定は 300）。
+  Claude Code の指標は差分方式（送るたびに前回からの増分。managed-settings.json）なので、increase ではなく sum_over_time で足す。
 -->
 <html lang="ja">
 <head>
@@ -105,13 +109,45 @@ h2:first-child { margin-top: 0; }
       {"name": "処理中 {{model}}", "expr": "llamacpp:requests_processing"},
       {"name": "待ち {{model}}", "expr": "llamacpp:requests_deferred"}]}
   ]},
-  {"section": "エージェント", "panels": [
-    {"title": "Claude Code のトークン", "unit": "トークン/分", "series": [
-      {"name": "{{type}}", "expr": "sum by (type) (rate({__name__=~\"claude_code_token_usage.*\"})) * 60"}]},
-    {"title": "Claude Code の費用（目安）", "unit": "USD/時", "desc": "サブスクリプションでは請求額ではない", "series": [
-      {"name": "{{model}}", "expr": "sum by (model) (rate({__name__=~\"claude_code_cost_usage.*\"})) * 3600"}]},
-    {"title": "Codex のリクエスト", "unit": "回/分", "series": [
-      {"name": "{{model}}", "expr": "sum by (model) (rate(codex_api_request_total)) * 60"}]}
+  {"section": "エージェント（直近 24 時間の合計）", "panels": [
+    {"title": "Claude Code のトークン", "unit": "千トークン", "desc": "キャッシュ読み込みを除く", "series": [
+      {"name": "{{type}}", "expr": "sum by (type) (sum_over_time(claude_code_token_usage_tokens_total{type!=\"cacheRead\"}[1d])) / 1e3"}]},
+    {"title": "Claude Code のキャッシュの効き", "unit": "%", "desc": "入力のうちキャッシュから読んだ割合", "series": [
+      {"name": "キャッシュ読み込み", "expr": "100 * sum(sum_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\"}[1d])) / sum(sum_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\"}[1d]))"}]},
+    {"title": "Claude Code のモデル別の出力", "unit": "千トークン", "series": [
+      {"name": "{{model}}", "expr": "sum by (model) (sum_over_time(claude_code_token_usage_tokens_total{type=\"output\"}[1d])) / 1e3"}]},
+    {"title": "Claude Code の稼働時間", "unit": "時間", "series": [
+      {"name": "Claude が動いた", "expr": "sum(sum_over_time(claude_code_active_time_seconds_total{type=\"cli\"}[1d])) / 3600"},
+      {"name": "人が操作した", "expr": "sum(sum_over_time(claude_code_active_time_seconds_total{type=\"user\"}[1d])) / 3600"}]},
+    {"title": "Claude Code が変更した行数", "unit": "行", "series": [
+      {"name": "追加", "expr": "sum(sum_over_time(claude_code_lines_of_code_count_total{type=\"added\"}[1d]))"},
+      {"name": "削除", "expr": "sum(sum_over_time(claude_code_lines_of_code_count_total{type=\"removed\"}[1d]))"}]},
+    {"title": "Claude Code のコミットと PR", "unit": "件", "series": [
+      {"name": "コミット", "expr": "sum(sum_over_time({__name__=~\"claude_code_commit_count.*\"}[1d]))"},
+      {"name": "PR", "expr": "sum(sum_over_time({__name__=~\"claude_code_pull_request_count.*\"}[1d]))"}]},
+    {"title": "Claude Code の編集の許可", "unit": "回", "series": [
+      {"name": "{{decision}}", "expr": "sum by (decision) (sum_over_time(claude_code_code_edit_tool_decision_total[1d]))"}]},
+    {"title": "Codex のリクエスト", "unit": "回", "series": [
+      {"name": "{{model}}", "expr": "sum by (model) (increase(codex_api_request_total[1d]))"}]}
+  ]},
+  {"section": "Claude Code のイベント", "panels": [
+    {"title": "ツールの実行", "unit": "回/時", "buckets": 60, "series": [
+      {"name": "実行", "perHour": true, "logs": "_msg:=\"claude_code.tool_result\" | stats count() n"},
+      {"name": "失敗", "perHour": true, "logs": "_msg:=\"claude_code.tool_result\" success:=false | stats count() n"}]},
+    {"title": "ツール別の失敗", "unit": "回/時", "buckets": 60, "series": [
+      {"name": "{{tool_name}}", "perHour": true, "logs": "_msg:=\"claude_code.tool_result\" success:=false | stats by (tool_name) count() n"}]},
+    {"title": "ツール別の実行時間（95%）", "unit": "秒", "buckets": 60, "series": [
+      {"name": "{{tool_name}}", "logs": "_msg:=\"claude_code.tool_result\" | stats by (tool_name) quantile(0.95, duration_ms) p | math p / 1000 as p"}]},
+    {"title": "ツールの許可の判断", "unit": "回/時", "buckets": 60, "desc": "source は設定（config）、人（user_*）など", "series": [
+      {"name": "{{decision}} {{source}}", "perHour": true, "logs": "_msg:=\"claude_code.tool_decision\" | stats by (decision, source) count() n"}]},
+    {"title": "API の応答時間", "unit": "秒", "buckets": 60, "series": [
+      {"name": "中央値", "logs": "_msg:=\"claude_code.api_request\" | stats quantile(0.5, duration_ms) p | math p / 1000 as p"},
+      {"name": "95%", "logs": "_msg:=\"claude_code.api_request\" | stats quantile(0.95, duration_ms) p | math p / 1000 as p"}]},
+    {"title": "API のエラー", "unit": "回/時", "buckets": 60, "desc": "429 は利用上限、529 は混雑", "series": [
+      {"name": "{{status_code}}", "perHour": true, "logs": "_msg:=\"claude_code.api_error\" | stats by (status_code) count() n"}]},
+    {"title": "コンテキストの圧縮とサブエージェント", "unit": "回/時", "buckets": 60, "series": [
+      {"name": "圧縮", "perHour": true, "logs": "_msg:=\"claude_code.compaction\" | stats count() n"},
+      {"name": "サブエージェント", "perHour": true, "logs": "_msg:=\"claude_code.subagent_completed\" | stats count() n"}]}
   ]},
   {"section": "ゲートウェイ", "panels": [
     {"title": "リクエスト", "unit": "回/分", "series": [
@@ -150,7 +186,8 @@ const fmtTime = (t, withDate) => {
 const latest = (arr) => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return arr[i]; return null; };
 const label = (tmpl, metric) => tmpl.replace(/\{\{(\w+)\}\}/g, (_, k) => metric[k] ?? "").trim() || JSON.stringify(metric);
 
-async function vm(path, params, signal) {
+// VictoriaMetrics の問い合わせと VictoriaLogs の集計は、どちらも Prometheus と同じ形式で返る
+async function query(path, params, signal) {
   const res = await fetch(`${path}?${new URLSearchParams(params)}`, { signal });
   const body = await res.json();
   if (body.status !== "success") throw new Error(body.error || res.statusText);
@@ -189,7 +226,7 @@ function buildPanels() {
       el.querySelector(".unit").textContent = def.unit || "";
       el.querySelector(".desc").textContent = def.desc || "";
       grid.append(el);
-      const p = { def, chart: el.querySelector(".chart"), plot: null, labels: "" };
+      const p = { def, chart: el.querySelector(".chart"), plot: null, labels: "", step: 0 };
       new ResizeObserver(() => p.plot && p.plot.setSize({ width: p.chart.clientWidth, height: 150 })).observe(p.chart);
       panels.push(p);
     }
@@ -211,7 +248,7 @@ function draw(p, xs, series) {
     return;
   }
   if (empty) empty.remove();
-  if (p.plot && p.labels === key) { p.plot.setData(data); return; }
+  if (p.plot && p.labels === key && p.step === xs[1] - xs[0]) { p.plot.setData(data); return; }
   if (p.plot) p.plot.destroy();
   const colors = [1, 2, 3, 4, 5, 6].map((i) => css(`--s${i}`));
   const axis = { stroke: css("--muted"), grid: { stroke: css("--grid"), width: 1 }, ticks: { stroke: css("--grid"), width: 1 } };
@@ -227,12 +264,42 @@ function draw(p, xs, series) {
     series: [
       { label: "時刻", value: (u, t) => t == null ? "最新" : fmtTime(t, true) },
       ...series.map((s, i) => ({
-        label: s.name, stroke: colors[i % colors.length], width: 1.5, spanGaps: false,
+        label: s.name, stroke: colors[i % colors.length], width: 1.5, spanGaps: s.sparse,
+        // 値がまばらな系列（ログの集計の分位数）は、線でつながらない点も見えるようにする
+        points: s.sparse ? { show: true, size: 4 } : {},
         value: (u, v, si, idx) => fmt(idx == null ? latest(u.data[si]) : v),
       })),
     ],
   }, data, p.chart);
   p.labels = key;
+  p.step = xs[1] - xs[0];
+}
+
+// timeGrid は、表示期間を step 秒ごとに区切った時刻（グラフの横軸）を返す。
+// VictoriaLogs の集計は時刻を step の倍数で区切るので、横軸も step の倍数にそろえる
+function timeGrid(step) {
+  const end = Math.floor(Date.now() / 1000 / step) * step;
+  const start = end - Math.floor(range / step) * step;
+  const xs = [];
+  for (let t = start; t <= end; t += step) xs.push(t);
+  return { start, end, step, xs, index: new Map(xs.map((t, i) => [t, i])) };
+}
+
+// fetchSeries は、1 つの系列の定義（expr は VictoriaMetrics、logs は VictoriaLogs）の問い合わせ結果を、横軸にそろえて返す。
+// perHour の系列は、区間ごとの件数を 1 時間あたりに直し、件数の無い区間を 0 にする
+async function fetchSeries(s, g, signal) {
+  const res = s.logs
+    ? await query("/select/logsql/stats_query_range", { query: s.logs, start: g.start, end: g.end, step: `${g.step}s` }, signal)
+    : await query("/api/v1/query_range", { query: s.expr, start: g.start, end: g.end, step: g.step }, signal);
+  const scale = s.perHour ? 3600 / g.step : 1;
+  return res.map((r) => {
+    const vals = new Array(g.xs.length).fill(s.perHour ? 0 : null);
+    for (const [t, v] of r.values) {
+      const i = g.index.get(Math.round(t));
+      if (i !== undefined) vals[i] = Number(v) * scale;
+    }
+    return { name: label(s.name, r.metric), vals, sparse: Boolean(s.logs) && !s.perHour };
+  });
 }
 
 let controller = null;
@@ -241,15 +308,11 @@ async function refresh() {
   controller = new AbortController();
   const { signal } = controller;
   const status = document.getElementById("status");
-  const step = Math.max(30, Math.ceil(range / 300 / 30) * 30);
-  const end = Math.floor(Date.now() / 1000 / step) * step;
-  const start = end - range;
-  const xs = [];
-  for (let t = start; t <= end; t += step) xs.push(t);
-  const index = new Map(xs.map((t, i) => [t, i]));
+  // 横軸は 300 区間ほど。ログの集計のパネルは、1 区間の件数が少なすぎないよう buckets 区間ほどにする
+  const stepFor = (n) => Math.max(30, Math.ceil(range / n / 30) * 30);
   let errors = 0;
   await Promise.all([
-    vm("/api/v1/query", { query: "up" }, signal).then((res) => {
+    query("/api/v1/query", { query: "up" }, signal).then((res) => {
       const box = document.getElementById("targets");
       box.replaceChildren(...res
         .sort((a, b) => `${a.metric.job}${a.metric.model}`.localeCompare(`${b.metric.job}${b.metric.model}`))
@@ -263,16 +326,9 @@ async function refresh() {
     }).catch(() => { errors++; }),
     ...panels.map(async (p) => {
       try {
-        const results = await Promise.all(p.def.series.map((s) =>
-          vm("/api/v1/query_range", { query: s.expr, start, end, step }, signal).then((res) => res.map((r) => {
-            const vals = new Array(xs.length).fill(null);
-            for (const [t, v] of r.values) {
-              const i = index.get(Math.round(t));
-              if (i !== undefined) vals[i] = Number(v);
-            }
-            return { name: label(s.name, r.metric), vals };
-          }))));
-        draw(p, xs, results.flat());
+        const g = timeGrid(stepFor(p.def.buckets || 300));
+        const results = await Promise.all(p.def.series.map((s) => fetchSeries(s, g, signal)));
+        draw(p, g.xs, results.flat());
       } catch (e) {
         if (e.name !== "AbortError") errors++;
       }
