@@ -67,70 +67,73 @@ func fetch(c *http.Client, url string, offset int) (string, error) {
 		return "", err
 	}
 	defer res.Body.Close()
-	// 上限を超えたかを知るため、1 バイト多く読む
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
-	if err != nil {
-		return "", err
-	}
-	truncated := len(body) > maxBody
-	body = body[:min(len(body), maxBody)]
 
 	contentType := res.Header.Get("Content-Type")
 	mediaType, _, _ := mime.ParseMediaType(contentType)
-	text, err := decode(body, contentType, truncated)
+	if !isText(mediaType) {
+		return "", fmt.Errorf("unsupported content type %q (only text is supported)", mediaType)
+	}
+	body, truncated, err := readBody(res.Body)
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case mediaType == "text/html":
+	text, err := decode(body, contentType)
+	if err != nil {
+		return "", err
+	}
+	if mediaType == "text/html" {
 		if text, err = htmlToText(text, res.Request.URL); err != nil {
 			return "", err
 		}
-	case strings.HasPrefix(mediaType, "text/"), mediaType == "application/json", strings.HasSuffix(mediaType, "+json"),
-		strings.HasSuffix(mediaType, "xml"):
-	default:
-		return "", fmt.Errorf("unsupported content type %q (only text is supported)", mediaType)
 	}
-	return page(res, strings.ToValidUTF8(text, "�"), offset, truncated), nil
+	return page(res, text, offset, truncated), nil
 }
 
-// decode は、本文を UTF-8 の文字列にする。Shift_JIS などのページも読めるように、
-// Content-Type か BOM で指定された文字コードを使う。指定がなければ、UTF-8 として正しければ UTF-8 とし、
-// そうでなければ HTML の meta の指定（それも無ければ windows-1252）を使う。
-// truncated は、本文を上限で切ったこと（末尾の文字が途中で切れていてもよい）
-func decode(body []byte, contentType string, truncated bool) (string, error) {
-	enc, _, certain := charset.DetermineEncoding(body, contentType)
-	whole := body
-	if truncated {
-		whole = trimPartialRune(body)
-	}
-	if !certain && utf8.Valid(whole) {
-		return string(body), nil
-	}
-	decoded, err := enc.NewDecoder().Bytes(body)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimPrefix(string(decoded), "\ufeff"), nil
+// isText は、テキストとして読める種類（text/*、JSON、XML）なら true を返す
+func isText(mediaType string) bool {
+	return strings.HasPrefix(mediaType, "text/") || mediaType == "application/json" ||
+		strings.HasSuffix(mediaType, "+json") || strings.HasSuffix(mediaType, "xml")
 }
 
-// trimPartialRune は、末尾に残る、途中までの UTF-8 の文字を除く
+// readBody は、本文を maxBody バイトまで読む。超えた分は捨て、truncated を true にする
+func readBody(r io.Reader) (body []byte, truncated bool, err error) {
+	body, err = io.ReadAll(io.LimitReader(r, maxBody+1)) // 超えたかを知るため、1 バイト多く読む
+	if err != nil || len(body) <= maxBody {
+		return body, false, err
+	}
+	// 切った位置が UTF-8 の文字の途中なら、その文字も捨てる（decode が UTF-8 と判断できるように）
+	return trimPartialRune(body[:maxBody]), true, nil
+}
+
+// trimPartialRune は、末尾の途中までの UTF-8 の文字を除く
 func trimPartialRune(b []byte) []byte {
-	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+	for i := len(b) - 1; i >= max(len(b)-utf8.UTFMax, 0); i-- {
 		if utf8.RuneStart(b[i]) {
-			if !utf8.FullRune(b[i:]) {
-				return b[:i]
+			if utf8.FullRune(b[i:]) {
+				return b
 			}
-			break
+			return b[:i]
 		}
 	}
 	return b
 }
 
+// decode は、本文を UTF-8 の文字列にする。Shift_JIS などのページも読めるように、
+// Content-Type か BOM で指定された文字コードを使う。指定が無ければ、UTF-8 として正しいなら UTF-8 とし、
+// そうでなければ HTML の meta の指定（それも無ければ windows-1252）を使う
+func decode(body []byte, contentType string) (string, error) {
+	enc, _, certain := charset.DetermineEncoding(body, contentType)
+	if !certain && utf8.Valid(body) {
+		return string(body), nil
+	}
+	text, err := enc.NewDecoder().String(string(body))
+	return strings.TrimPrefix(text, "\ufeff"), err
+}
+
 // page は、取得した結果の見出し（URL など）と、offset 文字目から最大 maxChars 文字の本文を返す。
 // truncated は、本文が maxBody を超えて、途中までしか読んでいないこと
 func page(res *http.Response, text string, offset int, truncated bool) string {
-	runes := []rune(text)
+	runes := []rune(text) // UTF-8 として正しくないバイトは U+FFFD になる
 	start := min(max(offset, 0), len(runes))
 	end := min(start+maxChars, len(runes))
 	header := fmt.Sprintf("URL: %s\nStatus: %s\n", res.Request.URL, res.Status)

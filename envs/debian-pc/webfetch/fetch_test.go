@@ -54,43 +54,27 @@ func localClient() *http.Client {
 }
 
 func TestFetch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/page":
-			if !strings.HasPrefix(r.Header.Get("Accept"), "text/markdown") || r.Header.Get("User-Agent") != userAgent {
-				t.Errorf("headers: %v", r.Header)
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, `<p>hello <a href="/next">next</a></p>`)
-		case "/md":
-			w.Header().Set("Content-Type", "text/markdown")
-			fmt.Fprint(w, "# Title\n\n<b>kept</b>")
-		case "/long":
-			w.Header().Set("Content-Type", "text/plain")
-			fmt.Fprint(w, strings.Repeat("あ", maxChars)+"いう")
-		case "/sjis":
-			w.Header().Set("Content-Type", "text/plain; charset=Shift_JIS")
-			fmt.Fprint(w, "\x93\xfa\x96\x7b\x8c\xea") // 日本語
-		case "/eucjp":
-			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, `<meta charset="EUC-JP"><p>`+"\xc6\xfc\xcb\xdc\xb8\xec</p>") // 日本語
-		case "/utf8":
-			w.Header().Set("Content-Type", "text/markdown")
-			fmt.Fprint(w, strings.Repeat("a", 1024)+"日本語")
-		case "/full":
-			w.Header().Set("Content-Type", "text/plain")
-			fmt.Fprint(w, strings.Repeat("a", maxBody))
-		case "/large":
-			w.Header().Set("Content-Type", "text/plain")
-			fmt.Fprint(w, strings.Repeat("a", maxBody+1))
-		case "/image":
-			w.Header().Set("Content-Type", "image/png")
-		case "/redirect":
-			http.Redirect(w, r, "/md", http.StatusFound)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	mux := http.NewServeMux()
+	// handle は、path に contentType の body を返すページを置く
+	handle := func(path, contentType, body string) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", contentType)
+			fmt.Fprint(w, body)
+		})
+	}
+	handle("/page", "text/html; charset=utf-8", `<p>hello <a href="/next">next</a></p>`)
+	handle("/md", "text/markdown", "# Title\n\n<b>kept</b>")
+	handle("/sjis", "text/plain; charset=Shift_JIS", "\x93\xfa\x96\x7b\x8c\xea") // 日本語
+	handle("/long", "text/plain", strings.Repeat("あ", maxChars)+"いう")
+	handle("/full", "text/plain", strings.Repeat("a", maxBody))
+	handle("/large", "text/plain", strings.Repeat("a", maxBody-1)+"日") // 上限は「日」の途中
+	handle("/image", "image/png", "")
+	mux.Handle("/redirect", http.RedirectHandler("/md", http.StatusFound))
+	mux.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprintf(w, "%s | %s", r.Header.Get("Accept"), r.Header.Get("User-Agent"))
+	})
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
 	tests := []struct {
@@ -100,50 +84,64 @@ func TestFetch(t *testing.T) {
 	}{
 		{"/page", 0, "URL: " + srv.URL + "/page\nStatus: 200 OK\n\nhello [next](" + srv.URL + "/next)"},
 		{"/md", 0, "Status: 200 OK\n\n# Title\n\n<b>kept</b>"},
+		{"/sjis", 0, "\n\n日本語"},
 		{"/redirect", 0, "URL: " + srv.URL + "/md\n"},
 		{"/missing", 0, "Status: 404 Not Found\n\n404 page not found"},
+		{"/headers", 0, "\n\ntext/markdown, text/html;q=0.9, text/plain;q=0.8 | " + userAgent},
 		{"/long", 0, "Showing characters 0-20000 of 20002. Call again with offset=20000 to read more.\n\nあ"},
 		{"/long", 20000, "Status: 200 OK\n\nいう"},
-		{"/sjis", 0, "\n\n日本語"},
-		{"/eucjp", 0, "\n\n日本語"},
-		{"/utf8", 0, "a日本語"},
-		{"/large", 0, "Status: 200 OK\nThe page is larger than 4194304 bytes; only the beginning was read.\nShowing characters 0-20000 of 4194304."},
+		{"/full", 0, "Status: 200 OK\nShowing characters 0-20000 of 4194304."},
+		{"/large", 0, "Status: 200 OK\nThe page is larger than 4194304 bytes; only the beginning was read.\nShowing characters 0-20000 of 4194303."},
 	}
 	for _, tt := range tests {
-		got, err := fetch(localClient(), srv.URL+tt.path, tt.offset)
-		if err != nil || !strings.Contains(got, tt.want) {
-			t.Errorf("%s (offset %d): got %q, %v, want containing %q", tt.path, tt.offset, got, err, tt.want)
+		t.Run(fmt.Sprintf("%s@%d", tt.path, tt.offset), func(t *testing.T) {
+			if got, err := fetch(localClient(), srv.URL+tt.path, tt.offset); err != nil || !strings.Contains(got, tt.want) {
+				t.Errorf("got %.300q, %v, want containing %q", got, err, tt.want)
+			}
+		})
+	}
+
+	errTests := []struct{ url, want string }{
+		{srv.URL + "/image", `unsupported content type "image/png"`},
+		{"file:///etc/passwd", `unsupported protocol scheme "file"`},
+	}
+	for _, tt := range errTests {
+		if _, err := fetch(localClient(), tt.url, 0); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: got %v, want %q", tt.url, err, tt.want)
 		}
 	}
-	if got, err := fetch(localClient(), srv.URL+"/full", 0); err != nil || strings.Contains(got, "larger than") {
-		t.Errorf("/full: got %.100q, %v", got, err)
+}
+
+func TestTrimPartialRune(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"", ""},
+		{"ab", "ab"},
+		{"a日", "a日"},
+		{"a\xe6\x97", "a"}, // 「日」の途中
+		{"a\xf0\x9f", "a"}, // 4 バイトの文字の途中
+		{"a\x97", "a\x97"}, // 文字の先頭が無いものは残す（decode が扱う）
 	}
-	if _, err := fetch(localClient(), srv.URL+"/image", 0); err == nil || !strings.Contains(err.Error(), "unsupported content type") {
-		t.Errorf("/image: got %v", err)
-	}
-	if _, err := fetch(localClient(), "file:///etc/passwd", 0); err == nil {
-		t.Error("file: no error")
+	for _, tt := range tests {
+		if got := string(trimPartialRune([]byte(tt.in))); got != tt.want {
+			t.Errorf("%q: got %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }
 
 func TestDecode(t *testing.T) {
-	long := strings.Repeat("a", 1024)
-	tests := []struct {
-		name, body, contentType string
-		truncated               bool
-		want                    string
-	}{
-		{"UTF-8 without charset", long + "日本語", "text/plain", false, long + "日本語"},
-		{"UTF-8 cut in the middle of a character", long + "日本\xe8\xaa", "application/json", true, long + "日本\xe8\xaa"},
-		{"charset in Content-Type", "\x93\xfa\x96\x7b\x8c\xea", "text/plain; charset=Shift_JIS", false, "日本語"},
-		{"BOM", "\xef\xbb\xbf日本語", "text/plain; charset=Shift_JIS", false, "日本語"},
-		{"meta", `<meta charset="EUC-JP">` + "\xc6\xfc\xcb\xdc\xb8\xec", "text/html", false, `<meta charset="EUC-JP">日本語`},
-		{"not UTF-8 without charset", "caf\xe9", "text/plain", false, "café"},
+	ascii := strings.Repeat("a", 1024) // DetermineEncoding が見る範囲
+	tests := []struct{ name, body, contentType, want string }{
+		{"UTF-8 without charset", ascii + "日本語", "text/plain", ascii + "日本語"},
+		{"charset in Content-Type", "\x93\xfa\x96\x7b\x8c\xea", "text/plain; charset=Shift_JIS", "日本語"},
+		{"BOM over Content-Type", "\xef\xbb\xbf日本語", "text/plain; charset=Shift_JIS", "日本語"},
+		{"meta", `<meta charset="EUC-JP">` + "\xc6\xfc\xcb\xdc\xb8\xec", "text/html", `<meta charset="EUC-JP">日本語`},
+		{"not UTF-8 without charset", "caf\xe9", "text/plain", "café"},
 	}
 	for _, tt := range tests {
-		got, err := decode([]byte(tt.body), tt.contentType, tt.truncated)
-		if err != nil || got != tt.want {
-			t.Errorf("%s: got %q, %v, want %q", tt.name, got, err, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			if got, err := decode([]byte(tt.body), tt.contentType); err != nil || got != tt.want {
+				t.Errorf("got %q, %v, want %q", got, err, tt.want)
+			}
+		})
 	}
 }
