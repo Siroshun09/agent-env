@@ -1,0 +1,26 @@
+# ゲートウェイ（envs/debian-pc/gateway/）のリリース。タグが gateway-v<版>（例: gateway-v1.0.0）のリリースを公開すると、
+# linux/amd64 のバイナリ（agent-env-gateway-linux-amd64.tar.gz）をビルドして、リリースに添付する。
+# 共通のワークフロー（Siroshun09/gh-actions-workflows）を使う。Go は go.mod の toolchain の版を使う
+name: release/gateway
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  release:
+    if: startsWith(github.event.release.tag_name, 'gateway-v')
+    permissions:
+      contents: write # リリースにバイナリを添付する
+    uses: Siroshun09/gh-actions-workflows/.github/workflows/go-release.yml@v1
+    with:
+      working-dir: envs/debian-pc/gateway
+      go-filepath: .
+      binary-name: agent-env-gateway
+      target-os: linux
+      target-arch: amd64
+      # CGO が有効な環境でもビルドの環境の glibc に依存しないよう、名前解決とユーザーの検索を Go の実装にして静的にリンクする
+      build-arguments: 'build -mod=readonly -trimpath -tags netgo,osusergo -ldflags="-s -w"'
+      tag-name: ${{ github.event.release.tag_name }}
