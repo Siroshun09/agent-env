@@ -48,16 +48,22 @@ jobs:
       - name: 監視の概要ページ（dashboard.html）の外部ファイル
         run: ci/check-dashboard-sri.sh
 
-  # ゲートウェイ（gateway/）のテストと静的検査。共通のワークフロー（Siroshun09/gh-actions-workflows）を使う。
+  # この PC 用の Go のツール（gateway/、webfetch/）のテストと静的検査。共通のワークフロー（Siroshun09/gh-actions-workflows）を使う。
   # Go は go.mod の go の版を使う（Renovate が更新する）
-  gateway-test:
+  go-test:
+    strategy:
+      matrix:
+        module: [gateway, webfetch]
     uses: Siroshun09/gh-actions-workflows/.github/workflows/go-test.yml@v1
     with:
-      working-dir: envs/debian-pc/gateway
-  gateway-lint:
+      working-dir: envs/debian-pc/${{ matrix.module }}
+  go-lint:
+    strategy:
+      matrix:
+        module: [gateway, webfetch]
     uses: Siroshun09/gh-actions-workflows/.github/workflows/go-lint.yml@v1
     with:
-      working-dir: envs/debian-pc/gateway
+      working-dir: envs/debian-pc/${{ matrix.module }}
 
   system:
     # Debian 13 コンテナで bootstrap を実行し、検査（ci/check-<名前>.sh）を行う。docker デーモンが必要なので ubuntu-slim は使えない。

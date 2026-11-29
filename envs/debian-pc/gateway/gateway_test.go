@@ -84,8 +84,8 @@ func startUpstream(t *testing.T, handler http.HandlerFunc) *url.URL {
 func echo(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		fmt.Fprintf(w, "%s host=%s path=%s query=%s cookie=%s auth=%s xff=%s",
-			name, r.Host, r.URL.Path, r.URL.RawQuery, r.Header.Get("Cookie"), r.Header.Get("Authorization"), r.Header.Get("X-Forwarded-For"))
+		fmt.Fprintf(w, "%s host=%s path=%s query=%s cookie=%s auth=%s xff=%s origin=%s",
+			name, r.Host, r.URL.Path, r.URL.RawQuery, r.Header.Get("Cookie"), r.Header.Get("Authorization"), r.Header.Get("X-Forwarded-For"), r.Header.Get("Origin"))
 	}
 }
 
@@ -162,7 +162,7 @@ func TestRouting(t *testing.T) {
 		{"GET", "agent-box.localhost", "/", 200, "<title>agent-box</title>"},
 		{"GET", "agent-box.localhost:8700", "/other", 404, ""},
 		{"GET", "term.agent-box.localhost:8700", "/ws?x=1", 200, "term host=term.agent-box.localhost:8700 path=/ws query=x=1"},
-		{"GET", "llm.agent-box.localhost:8700", "/v1/models", 200, "llm host=llm.agent-box.localhost:8700 path=/v1/models"},
+		{"GET", "llm.agent-box.localhost:8700", "/v1/models", 200, "llm host=127.0.0.1:"}, // TestLLMHost
 		{"GET", "metrics.agent-box.localhost:8700", "/vmui/", 200, "metrics host=metrics.agent-box.localhost:8700 path=/vmui/"},
 		{"GET", "logs.agent-box.localhost:8700", "/select/vmui/", 200, "logs host=logs.agent-box.localhost:8700 path=/select/vmui/"},
 		{"GET", "dash.agent-box.localhost:8700", "/", 200, "<title>監視の概要</title>"},
@@ -182,7 +182,7 @@ func TestRouting(t *testing.T) {
 		{"GET", "AGENT-BOX.example.ts.net:443", "/", 200, "<title>agent-box</title>"},
 		{"GET", "agent-box.example.ts.net:8443", "/ws", 200, "term host=agent-box.example.ts.net:8443 path=/ws"},
 		{"GET", "agent-box.example.ts.net:8444", "/", 200, "<title>監視の概要</title>"},
-		{"GET", "agent-box.example.ts.net:8445", "/v1/models", 200, "llm host=agent-box.example.ts.net:8445"},
+		{"GET", "agent-box.example.ts.net:8445", "/v1/models", 200, "llm host=127.0.0.1:"},
 		{"GET", "agent-box.example.ts.net:8446", "/vmui/", 200, "metrics host=agent-box.example.ts.net:8446"},
 		{"GET", "agent-box.example.ts.net:8447", "/select/vmui/", 200, "logs host=agent-box.example.ts.net:8447"},
 		{"GET", "agent-box.example.ts.net:9999", "/", 421, ""},
@@ -211,7 +211,7 @@ func TestHeaders(t *testing.T) {
 	})
 
 	// 端末の Basic 認証はそのまま届き、外から来た X-Forwarded-For は届かない
-	if !strings.Contains(body, "auth=Basic YWdlbnQ6eA== xff=") || !strings.HasSuffix(body, "xff=") {
+	if !strings.Contains(body, "auth=Basic YWdlbnQ6eA== xff=") || !strings.Contains(body, "xff= ") {
 		t.Errorf("upstream got %q", body)
 	}
 	// CORS の許可は消し、埋め込みは禁止する
@@ -303,6 +303,30 @@ func TestCrossOrigin(t *testing.T) {
 				t.Errorf("got %d %q, want %d", res.StatusCode, body, tt.wantCode)
 			}
 		})
+	}
+}
+
+// ローカル LLM には、Host を中継先にし、Origin を除いて届ける（llama-server が 127.0.0.1 宛ての同じオリジンだけを受け付けるため）。
+// ほかの画面には、元の Host と Origin が届く
+func TestLLMHost(t *testing.T) {
+	gw := startGateway(t, nil)
+	tests := []struct{ host, want string }{
+		{"llm.agent-box.localhost:8700", "llm host=127.0.0.1:"},
+		{"term.agent-box.localhost:8700", "term host=term.agent-box.localhost:8700 "},
+	}
+	for _, tt := range tests {
+		origin := "http://" + tt.host
+		res, body := get(t, gw, "POST", tt.host, "/v1/chat/completions", map[string]string{"Origin": origin, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"})
+		if res.StatusCode != 200 || !strings.Contains(body, tt.want) || !strings.Contains(body, "path=/v1/chat/completions") {
+			t.Errorf("%s: got %d %q, want containing %q", tt.host, res.StatusCode, body, tt.want)
+		}
+		wantOrigin := "origin=" + origin
+		if strings.HasPrefix(tt.host, "llm.") {
+			wantOrigin = "origin="
+		}
+		if !strings.HasSuffix(body, wantOrigin) {
+			t.Errorf("%s: got %q, want ending with %q", tt.host, body, wantOrigin)
+		}
 	}
 }
 
