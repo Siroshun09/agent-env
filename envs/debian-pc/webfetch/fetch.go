@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
 )
@@ -76,13 +77,10 @@ func fetch(c *http.Client, url string, offset int) (string, error) {
 
 	contentType := res.Header.Get("Content-Type")
 	mediaType, _, _ := mime.ParseMediaType(contentType)
-	// Shift_JIS などのページも UTF-8 にする（Content-Type、BOM、HTML の meta から文字コードを決める）
-	enc, _, _ := charset.DetermineEncoding(body, contentType)
-	decoded, err := enc.NewDecoder().Bytes(body)
+	text, err := decode(body, contentType, truncated)
 	if err != nil {
 		return "", err
 	}
-	text := string(decoded)
 	switch {
 	case mediaType == "text/html":
 		if text, err = htmlToText(text, res.Request.URL); err != nil {
@@ -94,6 +92,39 @@ func fetch(c *http.Client, url string, offset int) (string, error) {
 		return "", fmt.Errorf("unsupported content type %q (only text is supported)", mediaType)
 	}
 	return page(res, strings.ToValidUTF8(text, "�"), offset, truncated), nil
+}
+
+// decode は、本文を UTF-8 の文字列にする。Shift_JIS などのページも読めるように、
+// Content-Type か BOM で指定された文字コードを使う。指定がなければ、UTF-8 として正しければ UTF-8 とし、
+// そうでなければ HTML の meta の指定（それも無ければ windows-1252）を使う。
+// truncated は、本文を上限で切ったこと（末尾の文字が途中で切れていてもよい）
+func decode(body []byte, contentType string, truncated bool) (string, error) {
+	enc, _, certain := charset.DetermineEncoding(body, contentType)
+	whole := body
+	if truncated {
+		whole = trimPartialRune(body)
+	}
+	if !certain && utf8.Valid(whole) {
+		return string(body), nil
+	}
+	decoded, err := enc.NewDecoder().Bytes(body)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(string(decoded), "\ufeff"), nil
+}
+
+// trimPartialRune は、末尾に残る、途中までの UTF-8 の文字を除く
+func trimPartialRune(b []byte) []byte {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			break
+		}
+	}
+	return b
 }
 
 // page は、取得した結果の見出し（URL など）と、offset 文字目から最大 maxChars 文字の本文を返す。

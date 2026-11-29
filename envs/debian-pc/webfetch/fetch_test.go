@@ -74,6 +74,9 @@ func TestFetch(t *testing.T) {
 		case "/eucjp":
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, `<meta charset="EUC-JP"><p>`+"\xc6\xfc\xcb\xdc\xb8\xec</p>") // 日本語
+		case "/utf8":
+			w.Header().Set("Content-Type", "text/markdown")
+			fmt.Fprint(w, strings.Repeat("a", 1024)+"日本語")
 		case "/full":
 			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprint(w, strings.Repeat("a", maxBody))
@@ -103,6 +106,7 @@ func TestFetch(t *testing.T) {
 		{"/long", 20000, "Status: 200 OK\n\nいう"},
 		{"/sjis", 0, "\n\n日本語"},
 		{"/eucjp", 0, "\n\n日本語"},
+		{"/utf8", 0, "a日本語"},
 		{"/large", 0, "Status: 200 OK\nThe page is larger than 4194304 bytes; only the beginning was read.\nShowing characters 0-20000 of 4194304."},
 	}
 	for _, tt := range tests {
@@ -119,5 +123,27 @@ func TestFetch(t *testing.T) {
 	}
 	if _, err := fetch(localClient(), "file:///etc/passwd", 0); err == nil {
 		t.Error("file: no error")
+	}
+}
+
+func TestDecode(t *testing.T) {
+	long := strings.Repeat("a", 1024)
+	tests := []struct {
+		name, body, contentType string
+		truncated               bool
+		want                    string
+	}{
+		{"UTF-8 without charset", long + "日本語", "text/plain", false, long + "日本語"},
+		{"UTF-8 cut in the middle of a character", long + "日本\xe8\xaa", "application/json", true, long + "日本\xe8\xaa"},
+		{"charset in Content-Type", "\x93\xfa\x96\x7b\x8c\xea", "text/plain; charset=Shift_JIS", false, "日本語"},
+		{"BOM", "\xef\xbb\xbf日本語", "text/plain; charset=Shift_JIS", false, "日本語"},
+		{"meta", `<meta charset="EUC-JP">` + "\xc6\xfc\xcb\xdc\xb8\xec", "text/html", false, `<meta charset="EUC-JP">日本語`},
+		{"not UTF-8 without charset", "caf\xe9", "text/plain", false, "café"},
+	}
+	for _, tt := range tests {
+		got, err := decode([]byte(tt.body), tt.contentType, tt.truncated)
+		if err != nil || got != tt.want {
+			t.Errorf("%s: got %q, %v, want %q", tt.name, got, err, tt.want)
+		}
 	}
 }
