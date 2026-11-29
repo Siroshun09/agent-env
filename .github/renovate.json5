@@ -3,6 +3,9 @@
   extends: [
     'github>Siroshun09/renovate-config//github-actions/renovate.json5',
   ],
+  // 共通設定の :enableVulnerabilityAlerts は GitHub の Dependabot alerts を見る。
+  // それに加えて OSV のデータベースでも照合し、脆弱性のある依存（Go モジュール、npm など）は待機期間なしで PR にする
+  osvVulnerabilityAlerts: true,
   mise: {
     // bootstrap.sh が /etc/mise/config.toml に置く、グローバルの言語ツール
     managerFilePatterns: [
