@@ -1,0 +1,43 @@
+## 居座りに使われる場所の書き換えを記録する（auditd）。bootstrap.sh が /etc/audit/rules.d/agent-env.rules に配置する。
+## 記録は audisp-syslog（agent-env-syslog.conf）で journald に送られ、vmalert のアラート（alerts-logs.yml の
+## WatchedFileChanged）になる。キー（-k）は agent-env-<種類>。確認: sudo ausearch -k <キー> -i
+## 監視するパスは無くてもよいが、親のディレクトリが無いと読み込みに失敗する（agent の systemd のユーザーユニットの置き場所は bootstrap.sh が作る）
+
+## 権限: sudo の設定、PAM、アカウント
+-w /etc/sudoers -p wa -k agent-env-sudo
+-w /etc/sudoers.d/ -p wa -k agent-env-sudo
+-w /etc/pam.d/ -p wa -k agent-env-pam
+-w /etc/passwd -p wa -k agent-env-accounts
+-w /etc/shadow -p wa -k agent-env-accounts
+-w /etc/group -p wa -k agent-env-accounts
+-w /etc/gshadow -p wa -k agent-env-accounts
+
+## SSH: サーバーの設定とログインに使う鍵
+-w /etc/ssh/sshd_config -p wa -k agent-env-ssh
+-w /etc/ssh/sshd_config.d/ -p wa -k agent-env-ssh
+-w /root/.ssh/ -p wa -k agent-env-ssh
+-w /home/owner/.ssh/ -p wa -k agent-env-ssh
+-w /home/agent/.ssh/ -p wa -k agent-env-ssh
+
+## 自動で起動するもの: systemd のユニット（agent のユーザーのものを含む）、cron
+-w /etc/systemd/system/ -p wa -k agent-env-systemd
+-w /etc/systemd/user/ -p wa -k agent-env-systemd
+-w /home/agent/.config/systemd/user/ -p wa -k agent-env-systemd
+-w /etc/crontab -p wa -k agent-env-cron
+-w /etc/cron.d/ -p wa -k agent-env-cron
+-w /var/spool/cron/ -p wa -k agent-env-cron
+
+## ログイン時に読まれるもの、全プロセスに読み込まれるライブラリ
+-w /etc/profile -p wa -k agent-env-login
+-w /etc/profile.d/ -p wa -k agent-env-login
+-w /etc/bash.bashrc -p wa -k agent-env-login
+-w /etc/environment -p wa -k agent-env-login
+-w /etc/ld.so.preload -p wa -k agent-env-preload
+
+## パッケージの取得元と署名鍵、手で入れたコマンド
+-w /etc/apt/sources.list.d/ -p wa -k agent-env-apt
+-w /etc/apt/keyrings/ -p wa -k agent-env-apt
+-w /etc/apt/trusted.gpg.d/ -p wa -k agent-env-apt
+-w /etc/apt/apt.conf.d/ -p wa -k agent-env-apt
+-w /usr/local/bin/ -p wa -k agent-env-bin
+-w /usr/local/sbin/ -p wa -k agent-env-bin

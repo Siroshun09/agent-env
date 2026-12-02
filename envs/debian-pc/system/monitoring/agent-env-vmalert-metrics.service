@@ -1,0 +1,44 @@
+# 指標（VictoriaMetrics）のアラートの条件（alerts-metrics.yml）を 1 分ごとに調べ、Alertmanager に送る。
+# PC 内（127.0.0.1:8880）だけで待ち受け、エージェント（agent と llama）からは接続できない（system/network/egress.nft）。
+# 状況確認: journalctl -u agent-env-vmalert-metrics
+[Unit]
+Description=vmalert (alerts on metrics)
+After=network.target agent-env-victoriametrics.service
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/local/bin/vmalert \
+  -httpListenAddr=127.0.0.1:8880 \
+  -datasource.url=http://127.0.0.1:8428 \
+  -rule=/etc/agent-env/monitoring/alerts-metrics.yml \
+  -evaluationInterval=1m \
+  -notifier.url=http://127.0.0.1:9093
+Restart=on-failure
+RestartSec=10
+MemoryMax=256M
+CPUWeight=20
+IOWeight=20
+# 外部とは通信しない（PC 内の 127.0.0.1 だけ）
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -19,6 +19,16 @@ done
 # root はつながるか、応答が無くて時間切れになる（CI の環境しだい）
 timeout 5 bash -c "exec 3<>/dev/tcp/192.168.255.1/80" 2> /tmp/egress.err || true
 if grep -q "Connection refused" /tmp/egress.err; then echo "root -> 192.168.255.1"; exit 1; fi
+# アラートの仕組み（monitoring-up が起動している）には、root はつながり、agent と llama はすぐ拒否される
+for port in 8880 8881 9093 9429; do
+  bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}"
+  for u in agent llama; do
+    if runuser -u "${u}" -- timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}" 2> /tmp/egress.err; then
+      echo "${u} -> 127.0.0.1:${port}"; exit 1
+    fi
+    grep -q "Connection refused" /tmp/egress.err || { echo "${u} -> 127.0.0.1:${port}"; cat /tmp/egress.err; exit 1; }
+  done
+done
 python3 -m http.server -b 127.0.0.1 18080 > /dev/null 2>&1 &
 timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/18080) 2> /dev/null; do sleep 0.5; done'
 runuser -u agent -- bash -c "exec 3<>/dev/tcp/127.0.0.1/18080"

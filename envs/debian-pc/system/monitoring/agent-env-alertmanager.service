@@ -1,0 +1,51 @@
+# vmalert から受け取ったアラートをまとめて Discord に送る（alertmanager.yml）。PC 内（127.0.0.1:9093）だけで待ち受ける。
+# 通知を止める操作（silence）ができるので、エージェント（agent と llama）からは接続できない（system/network/egress.nft）。
+# Discord の Webhook の URL は /etc/agent-env/alert-discord-webhook に置く（root だけが読める。README の「監視」）。
+# 無ければ起動しない（URL を置いた後に sudo systemctl start agent-env-alertmanager）。
+# 画面: Mac で ssh -N -L 9093:127.0.0.1:9093 agent-box を実行したまま http://localhost:9093/
+# 状況確認: journalctl -u agent-env-alertmanager
+[Unit]
+Description=Alertmanager (send alerts to Discord)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/agent-env/alert-discord-webhook
+
+[Service]
+DynamicUser=yes
+StateDirectory=agent-env-alertmanager
+# alertmanager.yml は Webhook の URL を /run/credentials/agent-env-alertmanager.service/discord-webhook から読む
+LoadCredential=discord-webhook:/etc/agent-env/alert-discord-webhook
+# 1 台なので、ほかの Alertmanager との同期（9094 番）は使わない
+ExecStart=/usr/local/bin/alertmanager \
+  --config.file=/etc/agent-env/monitoring/alertmanager.yml \
+  --storage.path=%S/agent-env-alertmanager \
+  --web.listen-address=127.0.0.1:9093 \
+  --cluster.listen-address=
+Restart=on-failure
+RestartSec=10
+MemoryMax=256M
+CPUWeight=20
+IOWeight=20
+# Discord に送るので、インターネットには出られる（LAN・tailnet の機器には出られなくてよいが、
+# 名前解決に LAN のルーターや Tailscale の DNS を使うことがあるので、アドレスでは制限しない）
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -206,7 +206,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 - llama.cpp は毎日リリースされるので、Renovate の更新 PR は週 1 回です。バージョンと SHA256（GitHub がリリースの添付ファイルごとに公開している値）を一緒に更新します。
 
 ## 監視
-マシン、GPU、ローカル LLM、エージェント（Claude Code と Codex）の状態を、PC の中だけで記録します（`envs/debian-pc/system/monitoring/`）。どのサービスも PC 内（127.0.0.1）だけで待ち受け、外部とは通信しません（systemd の `IPAddressDeny` で禁止しています）。
+マシン、GPU、ローカル LLM、エージェント（Claude Code と Codex）の状態を、PC の中だけで記録します（`envs/debian-pc/system/monitoring/`）。どのサービスも PC 内（127.0.0.1）だけで待ち受け、外部とは通信しません（systemd の `IPAddressDeny` で禁止しています）。例外は、[アラート](#アラート)を Discord に送る Alertmanager だけです。
 
 | 記録するもの | 取り方 | 保存先 |
 |---|---|---|
@@ -224,11 +224,47 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 - 監視が止まっていても、エージェントと llama-server はそのまま動きます（送れなかったデータは捨てられます）。
 - VictoriaMetrics と VictoriaLogs の無償版には長期サポート（LTS）が無く、修正は最新版でしか受け取れません。Renovate の更新 PR（週 1 回、公開から 3 日後）は保存形式に関わるので自動ではマージされません。放置せずに確認してマージしてください。
 
+### アラート
+不審なアクセスや、エージェントの想定外の動き（悪意のある依存パッケージやプロンプトインジェクションによるもの）を、Discord に通知します。vmalert がシステムのログと指標を 1 分ごとに調べ、Alertmanager が同じ種類のものを 1 つの通知にまとめて送ります。
+
+| 通知 | 調べるもの |
+|---|---|
+| エージェントが LAN・tailnet の機器に接続しようとした | ファイアウォールが止めた記録（カーネルのログ。送ったユーザーの UID 付き） |
+| SSH でログインがあった（成功はすべて）、SSH の認証に失敗した接続があった | sshd のログ |
+| sudo・su に失敗した、sudo で root としてコマンドが実行された | sudo・su のログ |
+| 監視しているファイルが書き換えられた | auditd の記録（sudoers、PAM、アカウント、SSH の設定と鍵、systemd のユニット（agent のユーザーユニットを含む）、cron、ログイン時に読まれるファイル、apt の取得元と鍵、`/usr/local/bin`。`system/audit/agent-env.rules`）。パッケージの導入・更新による書き換えは除きます。`apply.sh` の後にも届きますが、それは正常です |
+| サービスが失敗した | systemd のログ（自動更新の `apt-daily-upgrade.service` などを含む） |
+| PC の外から接続できるポートが開いている | root とネットワークのサービス以外のユーザーが、ループバック以外で待ち受けているソケット（エージェントが開いた開発用のサーバーや、podman の公開ポートなど） |
+| 再起動待ちのまま 3 日以上経った | `/run/reboot-required` と、実行中より新しいカーネルが入っているか |
+| ゲートウェイのログインの失敗が続いている | 直近 10 分で 5 回以上 |
+| 監視の対象から指標を取れない、ディスクの空きが少ない | 10 分続いたとき |
+
+- 通知先は Discord の Webhook です。CI の通知（cve/debian-pc）とは別のチャンネルの Webhook を作り、URL を root だけが読めるファイルに置いてから Alertmanager を起動します（URL はリポジトリにも ISO にも入れません）。
+
+  ```bash
+  sudo install -m 0600 /dev/null /etc/agent-env/alert-discord-webhook
+  ```
+
+  次のコマンドを実行したら、URL を貼り付けて Enter を押し、Ctrl-D で終えます（URL がシェルの履歴に残りません）。
+
+  ```bash
+  sudo tee /etc/agent-env/alert-discord-webhook > /dev/null
+  ```
+
+  ```bash
+  sudo systemctl start agent-env-alertmanager
+  ```
+
+  ファイルが無いあいだ、Alertmanager は起動せず、bootstrap は警告を出します。
+- システムのログ（journald）は、Claude Code と Codex のログとは別の VictoriaLogs（`agent-env-victorialogs-system.service`、90 日・上限 5GiB）に、systemd-journal-upload で送ります。owner が実行したコマンド（sudo のログ）なども含むので、このログとアラートの仕組み（vmalert、Alertmanager）には、エージェント（`agent` と `llama`）から接続できないようにしています（`system/network/egress.nft`）。エージェントに通知を止められたり（Alertmanager の silence）、ログを読まれたりしないためです。
+- ログを調べるときは `ssh -N -L 9429:127.0.0.1:9429 agent-box` を実行したまま http://localhost:9429/select/vmui/ を、通知の状態や一時的な停止（silence）は `ssh -N -L 9093:127.0.0.1:9093 agent-box` を実行したまま http://localhost:9093/ を開きます。
+- PC や Alertmanager が止まっているあいだは、何も通知されません（止まったこと自体も通知されません）。
+
 ## 更新
 ### Debian とツールの更新（自動）
 セキュリティ更新などは `unattended-upgrades` が毎日自動で適用します。再起動が必要な場合は 04:30 に自動で再起動しますが、ログイン中のユーザーがいるときは再起動しません。その場合は `/run/reboot-required` が残るので、作業の区切りで `sudo reboot` してください。
 
-修正がまだ出ていない脆弱性は、Actions の「cve/debian-pc」ワークフローが毎日調べます。CI のコンテナに定義どおりにパッケージを入れて Debian Security Tracker と照らし合わせ、未修正の CVE を Debian の判断（未評価・修正待ち、軽微、影響なし）で分けてジョブの概要に出し、前日から増減があれば Discord に通知します（Webhook の URL は環境 `discord` のシークレット `DISCORD_WEBHOOK_URL`。環境の Deployment branches を `main` だけに限ってください）。カーネル、NVIDIA ドライバー、ファームウェアはコンテナに入らないので対象外です。
+修正がまだ出ていない脆弱性は、Actions の「cve/debian-pc」ワークフローが毎日調べます。CI のコンテナに定義どおりにパッケージを入れて Debian Security Tracker と照らし合わせ、未修正の CVE を Debian の判断（未評価・修正待ち、軽微、影響なし）で分けてジョブの概要に出し、前日から増減があれば Discord に通知します（Webhook の URL は環境 `discord` のシークレット `DISCORD_WEBHOOK_URL`。環境の Deployment branches を `main` だけに限ってください）。カーネル、NVIDIA ドライバー、ファームウェアはコンテナに入らないので対象外です。カーネルは件数だけを出します。実機のカーネルが最新か（再起動されているか）は、[アラート](#アラート)の「再起動待ち」で確かめます。
 
 Claude Code（公式 apt リポジトリの stable チャンネル）、mise、Tailscale の更新も、同じ仕組みで毎日自動で適用します。NVIDIA ドライバーは自動更新の対象外で、ブランチを `bootstrap.sh` の `nvidia-driver-pinning-*` で固定しています。カーネルが更新されたときは DKMS が同じ鍵でモジュールを作り直すので、MOK の登録はやり直す必要がありません。ttyd、llama.cpp、監視のツール、ゲートウェイ、webfetch、tmux-viewer のバージョンは `tools.conf` で固定していて、Renovate の更新 PR を `main` にマージしたあと、次の「このリポジトリの変更」の手順で反映します。
 

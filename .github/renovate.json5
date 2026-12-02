@@ -128,6 +128,22 @@
         '{"releases": [$map($[prerelease = false], function($r) { {"version": $r.tag_name, "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "victoria-logs-linux-amd64-" & $r.tag_name & ".tar.gz" and $type(digest) = "string"].digest, "sha256:")} })[digest]]}',
       ],
     },
+    vmutils: {
+      // 同上（vmalert が入っている vmutils。VictoriaMetrics と同じリリースに添付される）
+      defaultRegistryUrlTemplate: 'https://api.github.com/repos/VictoriaMetrics/VictoriaMetrics/releases?per_page=100',
+      format: 'json',
+      transformTemplates: [
+        '{"releases": [$map($[prerelease = false], function($r) { {"version": $r.tag_name, "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "vmutils-linux-amd64-" & $r.tag_name & ".tar.gz" and $type(digest) = "string"].digest, "sha256:")} })[digest]]}',
+      ],
+    },
+    alertmanager: {
+      // 同上
+      defaultRegistryUrlTemplate: 'https://api.github.com/repos/prometheus/alertmanager/releases?per_page=100',
+      format: 'json',
+      transformTemplates: [
+        '{"releases": [$map($[prerelease = false], function($r) { {"version": $r.tag_name, "releaseTimestamp": $r.published_at, "digest": $substringAfter($r.assets[name = "alertmanager-" & $substringAfter($r.tag_name, "v") & ".linux-amd64.tar.gz" and $type(digest) = "string"].digest, "sha256:")} })[digest]]}',
+      ],
+    },
     'agent-env-gateway': {
       // このリポジトリのリリースのうち、ゲートウェイのもの（タグ envs/debian-pc/gateway/v*）から、linux-amd64 版の SHA256（digest）を取り出す
       defaultRegistryUrlTemplate: 'https://api.github.com/repos/Siroshun09/agent-env/releases?per_page=100',
@@ -169,12 +185,21 @@
       matchDatasources: [
         'custom.victoriametrics',
         'custom.victorialogs',
+        'custom.vmutils',
       ],
       minimumReleaseAge: '3 days',
       automerge: false,
       schedule: [
         '* * * * 1',
       ],
+    },
+    {
+      description: 'vmalert（vmutils）は VictoriaMetrics と同じ版にするので、1 つの PR にまとめる',
+      matchDatasources: [
+        'custom.victoriametrics',
+        'custom.vmutils',
+      ],
+      groupName: 'VictoriaMetrics',
     },
     {
       description: 'llama.cpp は毎日リリースされるので週 1 回にまとめる。バージョンは b<番号>。1 日に数十件リリースされ、API の一覧（直近 100 件）は数日分しか無いので、7 日待つと上げられる版が無くなる。待機期間を設けない',

@@ -1,0 +1,102 @@
+# システムのログ（agent-env-victorialogs-system）のアラートの条件（LogsQL）。bootstrap.sh が
+# /etc/agent-env/monitoring/alerts-logs.yml に配置し、agent-env-vmalert-logs が 1 分ごとに調べる。
+# どれも直近 5 分のログを数え、あればアラートにする（kind: event。数分後に解消扱いになり、解消の通知は送らない）。
+# stats by (...) の項目はアラートのラベルになり、値が違えば別の 1 件として通知する。
+# annotations の title は通知のタイトル、summary は 1 件ごとの説明
+groups:
+  - name: agent-env-logs
+    type: vlogs
+    rules:
+      # エージェント（agent と llama）が LAN・tailnet の機器に接続しようとして、ファイアウォールに止められた
+      # （system/network/egress.nft）。カーネルのログなので、エージェントが偽のログを書いても当たらない
+      - alert: EgressBlocked
+        expr: >-
+          _time:5m _TRANSPORT:kernel "agent-env-egress:"
+          | extract "DST=<dst> "
+          | extract "UID=<uid> "
+          | stats by (dst, uid) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: エージェントが LAN・tailnet の機器に接続しようとしました
+          summary: 'UID {{ $labels.uid }} から {{ $labels.dst }} へ {{ $value }} 回（確認: journalctl -k -g agent-env-egress）'
+
+      # SSH のログイン（成功）。身に覚えのないものが無いか確かめる
+      - alert: SSHLogin
+        expr: >-
+          _time:5m SYSLOG_IDENTIFIER:in(sshd, sshd-session) ~"^Accepted "
+          | extract "Accepted <method> for <user> from <ip> port "
+          | stats by (user, ip, method) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: SSH でログインがありました
+          summary: '{{ $labels.user }}（{{ $labels.ip }} から、{{ $labels.method }}）'
+
+      # SSH の認証の失敗。パスワードでのログインは無効なので、普段は起きない（LAN の別の機器からの試行を疑う）
+      - alert: SSHAuthFailure
+        expr: >-
+          _time:5m SYSLOG_IDENTIFIER:in(sshd, sshd-session)
+          ("Invalid user" OR "authenticating user" OR "Failed " OR "maximum authentication attempts")
+          | extract_regexp "(?P<ip>[0-9A-Fa-f.:]+) port [0-9]+"
+          | stats by (ip) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: SSH の認証に失敗した接続がありました
+          summary: '{{ $labels.ip }} から {{ $value }} 回（確認: journalctl -u ssh）'
+
+      # sudo・su の失敗（パスワードの間違い、許可されていないユーザー・コマンド）
+      - alert: SudoFailure
+        expr: >-
+          _time:5m SYSLOG_IDENTIFIER:in(sudo, su)
+          ("incorrect password attempt" OR "NOT in sudoers" OR "command not allowed" OR "authentication failure" OR "FAILED SU")
+          | extract_regexp "^\\s*(?P<user>[^\\s:]+) : "
+          | stats by (user) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: sudo・su に失敗しました
+          summary: '{{ if $labels.user }}{{ $labels.user }}: {{ end }}{{ $value }} 回（確認: journalctl -t sudo -t su）'
+
+      # root への昇格（sudo で root としてコマンドを実行した。失敗は SudoFailure）。owner の作業なら問題ない
+      - alert: RootCommand
+        expr: >-
+          _time:5m SYSLOG_IDENTIFIER:sudo "USER=root ;" "COMMAND="
+          NOT ("incorrect password attempt" OR "NOT in sudoers" OR "command not allowed")
+          | extract_regexp "^\\s*(?P<user>[^\\s:]+) : "
+          | filter user:!root
+          | stats by (user) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: sudo で root としてコマンドが実行されました
+          summary: '{{ $labels.user }}: {{ $value }} 回（確認: journalctl -t sudo）'
+
+      # 居座りに使われる場所（sudoers、SSH の鍵、systemd のユニットなど）の書き換え（auditd。system/audit/agent-env.rules）。
+      # パッケージの導入・更新（dpkg）による書き換えは除く。apply.sh の後にも届くが、それは正常
+      - alert: WatchedFileChanged
+        expr: >-
+          _time:5m "type=SYSCALL" ~'key="agent-env-'
+          | extract 'key="<key>"'
+          | extract 'exe="<exe>"'
+          | extract " auid=<auid> "
+          | filter exe:!in("/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/apt-get", "/usr/lib/apt/methods/http")
+          | stats by (key, exe, auid) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: 監視しているファイルが書き換えられました
+          summary: '{{ $labels.key }}: {{ $labels.exe }}（auid {{ $labels.auid }}、{{ $value }} 回。確認: sudo ausearch -k {{ $labels.key }} -i）'
+
+      # サービスの失敗（自動更新の apt-daily-upgrade、監視、エージェントのサービスなど）
+      - alert: UnitFailed
+        expr: >-
+          _time:5m SYSLOG_IDENTIFIER:systemd _PID:1 "Failed with result"
+          | extract "<unit>: Failed with result"
+          | stats by (unit) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: サービスが失敗しました
+          summary: '{{ $labels.unit }}（確認: journalctl -u {{ $labels.unit }}）'

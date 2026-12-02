@@ -1,0 +1,41 @@
+# 指標（VictoriaMetrics）のアラートの条件。bootstrap.sh が /etc/agent-env/monitoring/alerts-metrics.yml に配置し、
+# agent-env-vmalert-metrics が 1 分ごとに調べる。annotations の title は通知のタイトル、summary は 1 件ごとの説明
+groups:
+  - name: agent-env-metrics
+    rules:
+      # tailnet の入口（ゲートウェイ）のパスワードを繰り返し間違えている
+      - alert: GatewayLoginFailures
+        expr: sum(increase(agent_env_gateway_logins_total{result="failure"}[10m])) >= 5
+        annotations:
+          title: ゲートウェイのログインの失敗が続いています
+          summary: '直近 10 分で {{ $value | printf "%.0f" }} 回'
+
+      # PC の外から接続できるポートで、決まったユーザー以外が待ち受けている（エージェントが開いた開発用のサーバーなど）。
+      # root（sshd、tailscaled など）と、ネットワークのためのサービスのユーザーは除く
+      - alert: ExposedListener
+        expr: agent_env_listen_socket{user!~"root|avahi|dhcpcd|systemd-network|systemd-resolve"}
+        annotations:
+          title: PC の外から接続できるポートが開いています
+          summary: '{{ $labels.user }} が {{ $labels.proto }} {{ $labels.addr }}:{{ $labels.port }} で待ち受けています（確認: sudo ss -lntup）'
+
+      # 自動の更新は入ったが、再起動されないまま 3 日経った（通常は unattended-upgrades が 04:30 に再起動する）
+      - alert: RebootPending
+        expr: agent_env_reboot_pending_seconds > 3 * 86400
+        annotations:
+          title: 再起動待ちのまま 3 日以上経っています
+          summary: '{{ $value | humanizeDuration }} 前から。新しいカーネルなどが反映されていません'
+
+      # 監視の対象から指標を取れない（サービスが止まっている）。llama はモデルを読み込んでいないと取れないので除く
+      - alert: TargetDown
+        expr: up{job!="llama"} == 0
+        for: 10m
+        annotations:
+          title: 監視の対象から指標を取れません
+          summary: '{{ $labels.job }}（{{ $labels.instance }}）'
+
+      - alert: DiskSpaceLow
+        expr: node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|squashfs|overlay"} / node_filesystem_size_bytes < 0.1
+        for: 10m
+        annotations:
+          title: ディスクの空きが少なくなっています
+          summary: '{{ $labels.mountpoint }} の空きが {{ $value | humanizePercentage }}'

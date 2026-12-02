@@ -1,0 +1,48 @@
+# システムのログ（agent-env-victorialogs-system）のアラートの条件（alerts-logs.yml）を 1 分ごとに調べ、Alertmanager に送る。
+# 1 つの vmalert は問い合わせ先を 1 つしか持てないので、指標用（agent-env-vmalert-metrics）と分けている。
+# PC 内（127.0.0.1:8881）だけで待ち受け、エージェント（agent と llama）からは接続できない（system/network/egress.nft）。
+# 状況確認: journalctl -u agent-env-vmalert-logs
+[Unit]
+Description=vmalert (alerts on system logs)
+After=network.target agent-env-victorialogs-system.service
+
+[Service]
+DynamicUser=yes
+# VictoriaLogs は VictoriaMetrics と違い、受け取ったログをすぐ問い合わせに出すので、評価の時刻を遅らせない
+ExecStart=/usr/local/bin/vmalert \
+  -httpListenAddr=127.0.0.1:8881 \
+  -datasource.url=http://127.0.0.1:9429 \
+  -rule.defaultRuleType=vlogs \
+  -rule.evalDelay=0s \
+  -rule=/etc/agent-env/monitoring/alerts-logs.yml \
+  -evaluationInterval=1m \
+  -notifier.url=http://127.0.0.1:9093
+Restart=on-failure
+RestartSec=10
+MemoryMax=256M
+CPUWeight=20
+IOWeight=20
+# 外部とは通信しない（PC 内の 127.0.0.1 だけ）
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
