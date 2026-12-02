@@ -37,7 +37,8 @@ test -d /home/agent/.config/systemd/user
 sed 's|^ExecStart=/usr/local/libexec/agent-env/gpu-metrics.sh |ExecStart=/src/envs/debian-pc/system/monitoring/gpu-metrics.sh |' \
   /src/envs/debian-pc/system/monitoring/agent-env-gpu-metrics.service > /tmp/agent-env-gpu-metrics.service
 cp /src/envs/debian-pc/system/monitoring/agent-env-gpu-metrics.timer /tmp/
-out="$(cd /etc/systemd/system && systemd-analyze verify "${mon_units[@]}" agent-env-alertmanager.service \
+# systemd-journal-upload.service は Debian のユニットで、man ページへのリンクを持つ（コンテナには man が無いので調べない）
+out="$(cd /etc/systemd/system && systemd-analyze verify --man=no "${mon_units[@]}" agent-env-alertmanager.service \
   agent-env-security-metrics.service agent-env-security-metrics.timer systemd-journal-upload.service \
   /tmp/agent-env-gpu-metrics.service /tmp/agent-env-gpu-metrics.timer 2>&1)"
 if [ -n "${out}" ]; then echo "${out}"; exit 1; fi
