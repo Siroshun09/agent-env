@@ -378,9 +378,15 @@ if [[ -d /run/systemd/system ]]; then
   if has_nvidia_gpu; then systemctl start --no-block agent-env-gpu-metrics.timer; fi
   systemctl start --no-block agent-env-security-metrics.timer
   # 監視の規則は毎回読み込む（前回の読み込みに失敗していても、ファイルが同じだからと飛ばさない）。
-  # 失敗すれば bootstrap も失敗する。設定（plugins.d）も読み直す
-  augenrules --load
-  systemctl reload auditd.service
+  # 出力（読み込みの状態や、-w の規則ごとの「Old style watch rules are slower」）は多いので、失敗したときだけ表示する。
+  # 読み込めたかは、規則が実際に入っていることで確かめる
+  if ! out="$(augenrules --load 2>&1)" || ! auditctl -l | grep -q 'agent-env-'; then
+    echo "${out}" >&2
+    echo "auditd の規則を読み込めませんでした（確認: sudo auditctl -l）" >&2
+    exit 1
+  fi
+  # 設定（plugins.d）を読み直させる（Debian の auditd.service は systemctl reload に対応していない）
+  auditctl --signal reload
 fi
 
 log "Mac のブラウザから接続するためのサービス"
