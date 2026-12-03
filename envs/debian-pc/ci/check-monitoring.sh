@@ -29,6 +29,7 @@ test -L /etc/systemd/system/timers.target.wants/agent-env-security-metrics.timer
 test -L /etc/systemd/system/multi-user.target.wants/systemd-journal-upload.service
 grep -qx 'URL=http://127.0.0.1:9429/insert/journald' /etc/systemd/journal-upload.conf.d/agent-env.conf
 grep -qx 'IPAddressDeny=any' /etc/systemd/system/systemd-journal-upload.service.d/agent-env.conf
+grep -qx 'StartLimitIntervalSec=0' /etc/systemd/system/systemd-journal-upload.service.d/agent-env.conf
 # 書き換えの記録（auditd）。コンテナでは読み込めないので、配置と journald への送信の設定だけを確かめる
 cmp /src/envs/debian-pc/system/audit/agent-env.rules /etc/audit/rules.d/agent-env.rules
 grep -qx 'active = yes' /etc/audit/plugins.d/agent-env-syslog.conf

@@ -18,4 +18,4 @@ PATH="${fake}:${PATH}" /src/envs/debian-pc/system/monitoring/gpu-metrics.sh /var
 (python3 "$(dirname "${BASH_SOURCE[0]}")/fake-discord.py" 18090 /tmp/mon/discord.jsonl &)
 for u in "${mon_units[@]}" agent-env-alertmanager.service; do run_unit "${u}"; done
 wait_url http://127.0.0.1:8428/health http://127.0.0.1:9428/health http://127.0.0.1:9100/metrics \
-  http://127.0.0.1:9429/health http://127.0.0.1:8880/health http://127.0.0.1:8881/health http://127.0.0.1:9093/-/ready
+  http://127.0.0.1:8429/health http://127.0.0.1:9429/health http://127.0.0.1:8880/health http://127.0.0.1:8881/health http://127.0.0.1:9093/-/ready

@@ -4,9 +4,10 @@
 # 監視のユニットのうち、PC の外と通信しないもの（check-*.sh が使う）。Alertmanager は Discord に送るので別に扱う
 # shellcheck disable=SC2034
 mon_units=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service
-  agent-env-victorialogs-system.service agent-env-vmalert-metrics.service agent-env-vmalert-logs.service)
+  agent-env-victoriametrics-system.service agent-env-victorialogs-system.service agent-env-vmalert-metrics.service
+  agent-env-vmalert-logs.service)
 
-# mon_init: 起動に必要なファイルを /tmp/mon に用意する（%S と %d の置き換え先と、VictoriaMetrics・Alertmanager の設定）。
+# mon_init: 起動に必要なファイルを /tmp/mon に用意する（%S と %d の置き換え先と、VictoriaMetrics・vmalert・Alertmanager の設定）。
 # VictoriaMetrics の設定は、取得の間隔だけを 30 秒から 2 秒に短くしたものを使う（最初の取得までの待ちを短くするため）。
 # Alertmanager は、Discord の代わりに偽の Webhook（fake-discord.py、127.0.0.1:18090）に送る
 mon_init() {
@@ -17,6 +18,9 @@ mon_init() {
   echo http://127.0.0.1:18090/webhook > /tmp/mon/cred/discord-webhook
   sed 's|/run/credentials/agent-env-alertmanager.service/|/tmp/mon/cred/|' /etc/agent-env/monitoring/alertmanager.yml > /tmp/mon/alertmanager.yml
   grep -q '/tmp/mon/cred/discord-webhook' /tmp/mon/alertmanager.yml
+  # システムのログが届かないアラート（SystemLogsStalled）は、5 分待たずに起きるようにする
+  sed 's/^        for: 5m$/        for: 0s/' /etc/agent-env/monitoring/alerts-logs.yml > /tmp/mon/alerts-logs.yml
+  grep -qx '        for: 0s' /tmp/mon/alerts-logs.yml
   chown -R nobody /tmp/mon
 }
 
@@ -28,11 +32,12 @@ run_unit() {
   cmd="${cmd//%d/\/tmp\/mon\/cred}"
   cmd="${cmd//\/etc\/agent-env\/monitoring\/scrape.yml/\/tmp\/mon\/scrape.yml}"
   cmd="${cmd//\/etc\/agent-env\/monitoring\/alertmanager.yml/\/tmp\/mon\/alertmanager.yml}"
+  cmd="${cmd//\/etc\/agent-env\/monitoring\/alerts-logs.yml/\/tmp\/mon\/alerts-logs.yml}"
   # アラートの条件は、1 分ごとではなく 2 秒ごとに調べる
   cmd="${cmd//-evaluationInterval=1m/-evaluationInterval=2s}"
   # VictoriaMetrics は、収集したデータを 30 秒間は問い合わせの結果に出さない（-search.latencyOffset の既定）。検査では待てないので 0 にする。
   # vmalert も、それに合わせて評価の時刻を遅らせない
-  if [[ "$1" == agent-env-victoriametrics.service ]]; then cmd="${cmd} -search.latencyOffset=0s"; fi
+  if [[ "$1" == agent-env-victoriametrics*.service ]]; then cmd="${cmd} -search.latencyOffset=0s"; fi
   if [[ "$1" == agent-env-vmalert-metrics.service ]]; then cmd="${cmd} -rule.evalDelay=0s"; fi
   (setpriv --reuid=nobody --regid=nogroup --clear-groups bash -c "exec ${cmd}" > "/tmp/mon/$1.log" 2>&1 &)
 }

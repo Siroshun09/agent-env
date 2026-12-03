@@ -20,7 +20,7 @@ done
 timeout 5 bash -c "exec 3<>/dev/tcp/192.168.255.1/80" 2> /tmp/egress.err || true
 if grep -q "Connection refused" /tmp/egress.err; then echo "root -> 192.168.255.1"; exit 1; fi
 # アラートの仕組み（monitoring-up が起動している）には、root はつながり、agent と llama はすぐ拒否される
-for port in 8880 8881 9093 9429; do
+for port in 8429 8880 8881 9093 9429; do
   bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}"
   for u in agent llama; do
     if runuser -u "${u}" -- timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}" 2> /tmp/egress.err; then

@@ -24,14 +24,17 @@ listeners() {
   }' | sort -u
 }
 
-# 再起動待ちになった時刻（UNIX 時間）。待っていなければ空
+# 再起動待ちになった時刻（UNIX 時間）。待っていなければ空。
+# 時刻はファイルの変更時刻（ctime）を使う。dpkg はパッケージの中の更新時刻（mtime）をそのまま残すので、mtime は導入した時刻にならない
 reboot_pending_since() {
-  local since="" newest
-  if [[ -e /run/reboot-required ]]; then since="$(stat -c %Y /run/reboot-required)"; fi
-  newest="$(find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' 2>/dev/null | sed 's/^vmlinuz-//' | sort -V | tail -n 1)"
-  if [[ -n "${newest}" && "${newest}" != "$(uname -r)" ]]; then
+  local since="" running newest
+  if [[ -e /run/reboot-required ]]; then since="$(stat -c %Z /run/reboot-required)"; fi
+  # 実行中より新しいカーネルが入っている（古いものしか残っていないときは待っていない）
+  running="$(uname -r)"
+  newest="$( (find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%f\n' 2>/dev/null | sed 's/^vmlinuz-//'; echo "${running}") | sort -V | tail -n 1)"
+  if [[ "${newest}" != "${running}" ]]; then
     local t
-    t="$(stat -c %Y "/boot/vmlinuz-${newest}")"
+    t="$(stat -c %Z "/boot/vmlinuz-${newest}")"
     if [[ -z "${since}" || "${t}" -lt "${since}" ]]; then since="${t}"; fi
   fi
   echo "${since}"

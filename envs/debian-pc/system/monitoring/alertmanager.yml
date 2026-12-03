@@ -7,9 +7,11 @@ route:
   group_interval: 1m
   repeat_interval: 24h
   routes:
-    # ログの出来事（kind: event）は数分で解消扱いになるので、解消の通知は送らない
+    # ログの出来事（kind: event）は数分で解消扱いになるので、解消の通知は送らない。
+    # 起きた時刻の区切り（at。alerts-logs.yml）ごとに分けて通知する（前に通知したものを次の通知に含めない）
     - matchers: ['kind="event"']
       receiver: discord-event
+      group_by: [alertname, at]
 
 # 説明（annotations の summary）は、ログに含まれる SSH のユーザー名など外部の入力を含む。
 # Discord の埋め込みの中ではメンション（@everyone など）は通知されない

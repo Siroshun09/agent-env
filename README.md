@@ -225,7 +225,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 - VictoriaMetrics と VictoriaLogs の無償版には長期サポート（LTS）が無く、修正は最新版でしか受け取れません。Renovate の更新 PR（週 1 回、公開から 3 日後）は保存形式に関わるので自動ではマージされません。放置せずに確認してマージしてください。
 
 ### アラート
-不審なアクセスや、エージェントの想定外の動き（悪意のある依存パッケージやプロンプトインジェクションによるもの）を、Discord に通知します。vmalert がシステムのログと指標を 1 分ごとに調べ、Alertmanager が同じ種類のものを 1 つの通知にまとめて送ります。
+不審なアクセスや、エージェントの想定外の動き（悪意のある依存パッケージやプロンプトインジェクションによるもの）を、Discord に通知します。vmalert がシステムのログと指標を 1 分ごとに調べ、Alertmanager が同じ種類のものを 1 つの通知にまとめて送ります。ログの出来事は起きるたびに通知します（認証の失敗や接続の拒否のように繰り返し起きやすいものは、同じ相手について 1 時間に 1 度）。
 
 | 通知 | 調べるもの |
 |---|---|
@@ -238,6 +238,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 | 再起動待ちのまま 3 日以上経った | `/run/reboot-required` と、実行中より新しいカーネルが入っているか |
 | ゲートウェイのログインの失敗が続いている | 直近 10 分で 5 回以上 |
 | 監視の対象から指標を取れない、ディスクの空きが少ない | 10 分続いたとき |
+| システムのログが届いていない | 直近 10 分に 1 件も無い状態が 5 分続いたとき（systemd-journal-upload が止まっているなど。止まっていた間のログはアラートの対象にならないので、画面で確かめます） |
 
 - 通知先は Discord の Webhook です。CI の通知（cve/debian-pc）とは別のチャンネルの Webhook を作り、URL を root だけが読めるファイルに置いてから Alertmanager を起動します（URL はリポジトリにも ISO にも入れません）。
 
@@ -256,7 +257,9 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
   ```
 
   ファイルが無いあいだ、Alertmanager は起動せず、bootstrap は警告を出します。
-- システムのログ（journald）は、Claude Code と Codex のログとは別の VictoriaLogs（`agent-env-victorialogs-system.service`、90 日・上限 5GiB）に、systemd-journal-upload で送ります。owner が実行したコマンド（sudo のログ）なども含むので、このログとアラートの仕組み（vmalert、Alertmanager）には、エージェント（`agent` と `llama`）から接続できないようにしています（`system/network/egress.nft`）。エージェントに通知を止められたり（Alertmanager の silence）、ログを読まれたりしないためです。
+- システムのログ（journald）は、Claude Code と Codex のログとは別の VictoriaLogs（`agent-env-victorialogs-system.service`、90 日・上限 5GiB）に、systemd-journal-upload で送ります。指標も、アラートには画面用とは別の VictoriaMetrics（`agent-env-victoriametrics-system.service`）を使います。画面用は Claude Code と Codex から指標を受け取るので、エージェントも任意の指標を書き込めるためです。
+- これらとアラートの仕組み（vmalert、Alertmanager）には、エージェント（`agent` と `llama`）から接続できないようにしています（`system/network/egress.nft`）。アラートの判定に偽の指標を混ぜられたり、通知を止められたり（Alertmanager の silence）、owner が実行したコマンド（sudo のログ）などを含むログを読まれたりしないためです。
+- エージェントも sshd や sudo のふりをしたログを書けます（`logger -t sshd` など）。アラートの条件では、ログを書いたプロセスのユーザーと実行ファイル（journald が付ける `_UID`、`_EXE`）で発信元を確かめ、偽のログでは通知されないようにしています。
 - ログを調べるときは `ssh -N -L 9429:127.0.0.1:9429 agent-box` を実行したまま http://localhost:9429/select/vmui/ を、通知の状態や一時的な停止（silence）は `ssh -N -L 9093:127.0.0.1:9093 agent-box` を実行したまま http://localhost:9093/ を開きます。
 - PC や Alertmanager が止まっているあいだは、何も通知されません（止まったこと自体も通知されません）。
 

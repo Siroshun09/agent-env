@@ -334,8 +334,8 @@ rm -rf /etc/agent-env/monitoring/dashboards
 # node_exporter が読むファイル（GPU の指標）の置き場所。書くのは root（agent-env-gpu-metrics）だけ
 install -d -m 0755 /var/lib/agent-env /var/lib/agent-env/node-exporter
 MONITORING_UNITS=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service
-  agent-env-victorialogs-system.service agent-env-vmalert-metrics.service agent-env-vmalert-logs.service
-  agent-env-alertmanager.service)
+  agent-env-victoriametrics-system.service agent-env-victorialogs-system.service agent-env-vmalert-metrics.service
+  agent-env-vmalert-logs.service agent-env-alertmanager.service)
 for u in "${MONITORING_UNITS[@]}"; do
   install_if_changed "${ENV_DIR}/system/monitoring/${u}" "/etc/systemd/system/${u}" 0644
 done
