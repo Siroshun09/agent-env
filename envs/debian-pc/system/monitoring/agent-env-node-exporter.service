@@ -1,4 +1,4 @@
-# マシンの指標（CPU・メモリ・ディスク・ネットワークなど）を提供する。PC 内（127.0.0.1:9100）だけで待ち受け、
+# マシンの指標（CPU・メモリ・ディスク・ネットワークなど）を提供する。PC 内（127.0.0.1:910）だけで待ち受け、
 # VictoriaMetrics が取りに行く。GPU の指標は agent-env-gpu-metrics が書くファイルを読んで一緒に提供する。
 # 状況確認: journalctl -u agent-env-node-exporter
 [Unit]
@@ -8,7 +8,7 @@ After=network.target
 [Service]
 DynamicUser=yes
 ExecStart=/usr/local/bin/node_exporter \
-  --web.listen-address=127.0.0.1:9100 \
+  --web.listen-address=127.0.0.1:910 \
   --collector.textfile.directory=/var/lib/agent-env/node-exporter
 Restart=on-failure
 RestartSec=10
@@ -19,7 +19,10 @@ IOWeight=20
 IPAddressDeny=any
 IPAddressAllow=localhost
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
-CapabilityBoundingSet=
+# 1024 番未満のポートで待ち受ける（root と、この権限を持つものしか確保できない）。エージェントが先に同じポートで
+# 待ち受けて、偽の応答を返したり送られたログを読んだりできないようにする
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
 # /home のディスクの使用量を読むので、隠さずに読み取り専用にする

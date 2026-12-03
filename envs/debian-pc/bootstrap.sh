@@ -289,7 +289,7 @@ if [[ -d /run/systemd/system ]]; then
   systemctl reload-or-restart agent-env-egress.service
 fi
 
-log "監視（VictoriaMetrics、VictoriaLogs、node_exporter）"
+log "監視（VictoriaMetrics、VictoriaLogs、node_exporter）とアラート（vmalert、Alertmanager）"
 monitoring_changed=false
 install_release_bin monitoring_changed node_exporter \
   "https://github.com/prometheus/node_exporter/releases/download/${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION#v}.linux-amd64.tar.gz" \
@@ -300,6 +300,12 @@ install_release_bin monitoring_changed victoria-metrics \
 install_release_bin monitoring_changed victoria-logs \
   "https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/${VICTORIA_LOGS_VERSION}/victoria-logs-linux-amd64-${VICTORIA_LOGS_VERSION}.tar.gz" \
   "${VICTORIA_LOGS_SHA256}" victoria-logs-prod
+install_release_bin monitoring_changed vmalert \
+  "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/${VMUTILS_VERSION}/vmutils-linux-amd64-${VMUTILS_VERSION}.tar.gz" \
+  "${VMUTILS_SHA256}" vmalert-prod
+install_release_bin monitoring_changed alertmanager \
+  "https://github.com/prometheus/alertmanager/releases/download/${ALERTMANAGER_VERSION}/alertmanager-${ALERTMANAGER_VERSION#v}.linux-amd64.tar.gz" \
+  "${ALERTMANAGER_SHA256}" "alertmanager-${ALERTMANAGER_VERSION#v}.linux-amd64/alertmanager"
 # 削除などの管理用 API の鍵（初回だけ生成する。確認: sudo cat /etc/agent-env/monitoring-admin.key）
 install -d -m 0755 /etc/agent-env /etc/agent-env/monitoring
 if [[ ! -s /etc/agent-env/monitoring-admin.key ]]; then
@@ -312,12 +318,24 @@ install_if_changed() { # <ファイル> <置く場所> <権限>
     monitoring_changed=true
   fi
 }
-install_if_changed "${ENV_DIR}/system/monitoring/scrape.yml" /etc/agent-env/monitoring/scrape.yml 0644
+for f in scrape.yml alerts-metrics.yml alerts-logs.yml alertmanager.yml; do
+  install_if_changed "${ENV_DIR}/system/monitoring/${f}" "/etc/agent-env/monitoring/${f}" 0644
+done
+# アラートの通知先（Discord の Webhook の URL）。秘密情報なのでリポジトリには入れず、管理者が置く（README の「監視」）。
+# 無ければ Alertmanager は起動しない（ユニットの ConditionPathExists）
+if [[ -s /etc/agent-env/alert-discord-webhook ]]; then
+  chown root:root /etc/agent-env/alert-discord-webhook
+  chmod 0600 /etc/agent-env/alert-discord-webhook
+else
+  echo "警告: アラートの通知先がありません。README の「監視」を見て /etc/agent-env/alert-discord-webhook を置いてください"
+fi
 # vmui の Dashboards タブはやめた（監視の概要は gateway/web/dashboard.html）。以前の環境から消す（次回以降は不要）
 rm -rf /etc/agent-env/monitoring/dashboards
 # node_exporter が読むファイル（GPU の指標）の置き場所。書くのは root（agent-env-gpu-metrics）だけ
 install -d -m 0755 /var/lib/agent-env /var/lib/agent-env/node-exporter
-MONITORING_UNITS=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service)
+MONITORING_UNITS=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service
+  agent-env-victoriametrics-system.service agent-env-victorialogs-system.service agent-env-vmalert-metrics.service
+  agent-env-vmalert-logs.service agent-env-alertmanager.service)
 for u in "${MONITORING_UNITS[@]}"; do
   install_if_changed "${ENV_DIR}/system/monitoring/${u}" "/etc/systemd/system/${u}" 0644
 done
@@ -330,6 +348,22 @@ if has_nvidia_gpu; then
 else
   echo "NVIDIA の GPU が無いので、GPU の指標は取りません"
 fi
+# 外から接続できるポートと再起動待ち（agent-env-security-metrics が書くファイル。アラートの条件は alerts-metrics.yml）
+install -d -m 0755 /usr/local/libexec/agent-env
+install -m 0755 "${ENV_DIR}/system/monitoring/security-metrics.sh" /usr/local/libexec/agent-env/security-metrics.sh
+install -m 0644 "${ENV_DIR}/system/monitoring/agent-env-security-metrics.service" "${ENV_DIR}/system/monitoring/agent-env-security-metrics.timer" /etc/systemd/system/
+systemctl enable agent-env-security-metrics.timer
+# システムのログ（journald）を agent-env-victorialogs-system に送る
+install -d -m 0755 /etc/systemd/journal-upload.conf.d /etc/systemd/system/systemd-journal-upload.service.d
+install_if_changed "${ENV_DIR}/system/monitoring/journal-upload.conf" /etc/systemd/journal-upload.conf.d/agent-env.conf 0644
+install_if_changed "${ENV_DIR}/system/monitoring/systemd-journal-upload.override.conf" \
+  /etc/systemd/system/systemd-journal-upload.service.d/agent-env.conf 0644
+systemctl enable systemd-journal-upload.service
+# 居座りに使われる場所の書き換えを auditd で記録し、journald にも送る（system/audit/）。
+# agent の systemd のユーザーユニットの置き場所は、監視のために先に作っておく（無いと規則を読み込めない）
+runuser -u "${AGENT_USER}" -- mkdir -p "/home/${AGENT_USER}/.config/systemd/user"
+install -m 0640 "${ENV_DIR}/system/audit/agent-env.rules" /etc/audit/rules.d/agent-env.rules
+install -m 0640 "${ENV_DIR}/system/audit/agent-env-syslog.conf" /etc/audit/plugins.d/agent-env-syslog.conf
 # Codex は指標の送り方（累積）を環境変数でしか指定できないので、ログインシェルに設定する
 # （Claude Code から起動した Codex は、Claude Code の管理者用の設定の env を引き継ぐ）
 install -m 0644 "${ENV_DIR}/system/profile.d/agent-env-monitoring.sh" /etc/profile.d/
@@ -337,11 +371,16 @@ if [[ -d /run/systemd/system ]]; then
   systemctl daemon-reload
   # 監視は作業中のセッションを持たないので、変わったら再起動してよい
   if [[ "${monitoring_changed}" == true ]]; then
-    systemctl restart --no-block "${MONITORING_UNITS[@]}"
+    systemctl restart --no-block "${MONITORING_UNITS[@]}" systemd-journal-upload.service
   else
-    systemctl start --no-block "${MONITORING_UNITS[@]}"
+    systemctl start --no-block "${MONITORING_UNITS[@]}" systemd-journal-upload.service
   fi
   if has_nvidia_gpu; then systemctl start --no-block agent-env-gpu-metrics.timer; fi
+  systemctl start --no-block agent-env-security-metrics.timer
+  # 監視の規則は毎回読み込む（前回の読み込みに失敗していても、ファイルが同じだからと飛ばさない）。
+  # 失敗すれば bootstrap も失敗する。設定（plugins.d）も読み直す
+  augenrules --load
+  systemctl reload auditd.service
 fi
 
 log "Mac のブラウザから接続するためのサービス"

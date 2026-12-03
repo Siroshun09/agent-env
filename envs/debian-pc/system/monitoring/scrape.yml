@@ -1,16 +1,27 @@
 # VictoriaMetrics が取りに行く対象。bootstrap.sh が /etc/agent-env/monitoring/scrape.yml に配置する。
-# Claude Code と Codex の指標は、それぞれから OpenTelemetry で送られてくるのでここには書かない
+# 画面用（agent-env-victoriametrics）とアラート用（agent-env-victoriametrics-system）の両方がこの設定で取りに行く。
+# Claude Code と Codex の指標は、それぞれから OpenTelemetry で画面用に送られてくるのでここには書かない
 global:
   scrape_interval: 30s
 
 scrape_configs:
-  # CPU・メモリ・ディスク・ネットワークと、GPU（agent-env-gpu-metrics が書くファイル）
+  # CPU・メモリ・ディスク・ネットワークと、GPU・セキュリティ（agent-env-gpu-metrics・agent-env-security-metrics が書くファイル）
   - job_name: node
     static_configs:
-      - targets: [127.0.0.1:9100]
+      - targets: [127.0.0.1:910]
   - job_name: victorialogs
     static_configs:
       - targets: [127.0.0.1:9428]
+  # アラート（システムのログ、vmalert、Alertmanager）。止まると TargetDown のアラートになる（alerts-metrics.yml）
+  - job_name: victorialogs-system
+    static_configs:
+      - targets: [127.0.0.1:942]
+  - job_name: vmalert
+    static_configs:
+      - targets: [127.0.0.1:880, 127.0.0.1:881]
+  - job_name: alertmanager
+    static_configs:
+      - targets: [127.0.0.1:909]
   # ゲートウェイ（リクエスト・拒否・ログイン・振り分け先への接続の失敗の数）。内部用の入口から取る
   - job_name: gateway
     static_configs:

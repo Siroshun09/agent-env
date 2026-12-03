@@ -1,30 +1,47 @@
 #!/usr/bin/env bash
 # 監視のサービスを、systemd の代わりにユニットの ExecStart で起動して調べるための関数（check-monitoring.sh などが source する）。
 
-# 監視のユニット（check-*.sh が使う）
+# 監視のユニットのうち、PC の外と通信しないもの（check-*.sh が使う）。Alertmanager は Discord に送るので別に扱う
 # shellcheck disable=SC2034
-mon_units=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service)
+mon_units=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service
+  agent-env-victoriametrics-system.service agent-env-victorialogs-system.service agent-env-vmalert-metrics.service
+  agent-env-vmalert-logs.service)
 
-# mon_init: 起動に必要なファイルを /tmp/mon に用意する（%S と %d の置き換え先と、VictoriaMetrics の設定）。
-# VictoriaMetrics の設定は、取得の間隔だけを 30 秒から 2 秒に短くしたものを使う（最初の取得までの待ちを短くするため）
+# mon_init: 起動に必要なファイルを /tmp/mon に用意する（%S と %d の置き換え先と、VictoriaMetrics・vmalert・Alertmanager の設定）。
+# VictoriaMetrics の設定は、取得の間隔だけを 30 秒から 2 秒に短くしたものを使う（最初の取得までの待ちを短くするため）。
+# Alertmanager は、Discord の代わりに偽の Webhook（fake-discord.py、127.0.0.1:18090）に送る
 mon_init() {
   mkdir -p /tmp/mon/state /tmp/mon/cred
   cp /etc/agent-env/monitoring-admin.key /tmp/mon/cred/admin-key
   sed 's/^  scrape_interval: 30s$/  scrape_interval: 2s/' /etc/agent-env/monitoring/scrape.yml > /tmp/mon/scrape.yml
   grep -qx '  scrape_interval: 2s' /tmp/mon/scrape.yml
+  echo http://127.0.0.1:18090/webhook > /tmp/mon/cred/discord-webhook
+  sed 's|/run/credentials/agent-env-alertmanager.service/|/tmp/mon/cred/|' /etc/agent-env/monitoring/alertmanager.yml > /tmp/mon/alertmanager.yml
+  grep -q '/tmp/mon/cred/discord-webhook' /tmp/mon/alertmanager.yml
+  # システムのログが届かないアラート（SystemLogsStalled）は、5 分待たずに起きるようにする
+  sed 's/^        for: 5m$/        for: 0s/' /etc/agent-env/monitoring/alerts-logs.yml > /tmp/mon/alerts-logs.yml
+  grep -qx '        for: 0s' /tmp/mon/alerts-logs.yml
   chown -R nobody /tmp/mon
 }
 
-# run_unit <ユニット名>: ユニットの ExecStart をそのまま nobody で、バックグラウンドで実行する（%S と %d は一時ディレクトリに置き換える）
+# run_unit <ユニット名>: ユニットの ExecStart をそのまま nobody で、バックグラウンドで実行する（%S と %d は一時ディレクトリに置き換える）。
+# アラートの仕組みは 1024 番未満のポートで待ち受けるので、ユニットの AmbientCapabilities と同じ権限を渡す
 run_unit() {
   local cmd
   cmd="$(sed -n '/^ExecStart=/,/[^\\]$/p' "/etc/systemd/system/$1" | sed -e 's/^ExecStart=//' -e 's/\\$//' | tr '\n' ' ')"
   cmd="${cmd//%S/\/tmp\/mon\/state}"
   cmd="${cmd//%d/\/tmp\/mon\/cred}"
   cmd="${cmd//\/etc\/agent-env\/monitoring\/scrape.yml/\/tmp\/mon\/scrape.yml}"
-  # VictoriaMetrics は、収集したデータを 30 秒間は問い合わせの結果に出さない（-search.latencyOffset の既定）。検査では待てないので 0 にする
-  if [[ "$1" == agent-env-victoriametrics.service ]]; then cmd="${cmd} -search.latencyOffset=0s"; fi
-  (setpriv --reuid=nobody --regid=nogroup --clear-groups bash -c "exec ${cmd}" > "/tmp/mon/$1.log" 2>&1 &)
+  cmd="${cmd//\/etc\/agent-env\/monitoring\/alertmanager.yml/\/tmp\/mon\/alertmanager.yml}"
+  cmd="${cmd//\/etc\/agent-env\/monitoring\/alerts-logs.yml/\/tmp\/mon\/alerts-logs.yml}"
+  # アラートの条件は、1 分ごとではなく 2 秒ごとに調べる
+  cmd="${cmd//-evaluationInterval=1m/-evaluationInterval=2s}"
+  # VictoriaMetrics は、収集したデータを 30 秒間は問い合わせの結果に出さない（-search.latencyOffset の既定）。検査では待てないので 0 にする。
+  # vmalert も、それに合わせて評価の時刻を遅らせない
+  if [[ "$1" == agent-env-victoriametrics*.service ]]; then cmd="${cmd} -search.latencyOffset=0s"; fi
+  if [[ "$1" == agent-env-vmalert-metrics.service ]]; then cmd="${cmd} -rule.evalDelay=0s"; fi
+  (setpriv --reuid=nobody --regid=nogroup --clear-groups --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
+    bash -c "exec ${cmd}" > "/tmp/mon/$1.log" 2>&1 &)
 }
 
 # wait_url <URL>...: どの URL も応答するまで、最大 30 秒ずつ待つ。応答しなければ、サービスのログを表示して失敗する

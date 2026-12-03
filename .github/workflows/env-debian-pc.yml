@@ -109,6 +109,8 @@ jobs:
             run: ci/container.sh check egress
           - name: monitoring
             run: ci/container.sh check monitoring
+          - name: alerts
+            run: ci/container.sh check alerts
           - name: gateway
             run: ci/container.sh check gateway
           - name: llm

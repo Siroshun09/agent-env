@@ -1,0 +1,31 @@
+# PC の外から接続できるポートと再起動待ちを調べ、node_exporter が読むファイルに書く（agent-env-security-metrics.timer が 1 分ごとに起動する）。
+# ソケットの持ち主を調べるので root で動かす。アラートの条件は alerts-metrics.yml
+[Unit]
+Description=Write security metrics for node_exporter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/agent-env/security-metrics.sh /var/lib/agent-env/node-exporter/security.prom
+CPUWeight=20
+IOWeight=20
+# 通信しない（ソケットの一覧は netlink で読む）。書き込めるのは出力先だけ。
+# ホストのネットワークのソケットを調べるので PrivateNetwork は付けない
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/agent-env/node-exporter
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

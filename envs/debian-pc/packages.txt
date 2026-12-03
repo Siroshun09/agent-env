@@ -40,3 +40,8 @@ nftables
 tailscale
 # Debian のセキュリティ更新の自動適用
 unattended-upgrades
+# 監視とアラート（system/monitoring/）: システムのログの送信（systemd-journal-upload）、
+# 書き換えの記録（system/audit/）、待ち受けているポートの一覧（ss）
+systemd-journal-remote
+auditd
+iproute2

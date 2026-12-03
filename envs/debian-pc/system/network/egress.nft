@@ -3,6 +3,9 @@
 # bootstrap.sh が /etc/agent-env/egress.nft に配置し、agent-env-egress.service が読み込む。
 # 悪意のある依存パッケージやプロンプトインジェクションで、この PC の外の機器（ルーター、NAS、ほかの PC など）を
 # 狙われないようにする。インターネットとこの PC の中（127.0.0.0/8 と ::1。ローカル LLM や監視）への通信は止めない。
+# ただし、アラートの仕組み（アラートのための指標・システムのログ・vmalert・Alertmanager）には接続させない。
+# アラートの判定に偽の指標を混ぜることや、通知を止める操作（Alertmanager の silence）、owner が実行したコマンドを含む
+# システムのログを読むことができないようにする（system/monitoring/）。
 # 名前解決（53 番）だけは、LAN のルーターや Tailscale の DNS（100.100.100.100）を使うことがあるので許可する。
 # 送信元のユーザーで判断するので、rootless podman のコンテナ（pasta が agent として通信する）にも効く。
 # ほかのファイアウォール（Tailscale が作るものなど）を消さないように、自分のテーブルだけを作り直す
@@ -38,10 +41,14 @@ table inet agent_env_egress {
 	}
 
 	chain agent {
+		# アラートの仕組み: agent-env-victoriametrics-system（842）、agent-env-victorialogs-system（942）、agent-env-vmalert-*（880、881）、agent-env-alertmanager（909）
+		ip daddr 127.0.0.0/8 tcp dport { 842, 880, 881, 909, 942 } counter reject with tcp reset
+		ip6 daddr ::1 tcp dport { 842, 880, 881, 909, 942 } counter reject with tcp reset
 		meta l4proto { tcp, udp } th dport 53 return
-		# 止めた通信を記録する（journalctl -k -g agent-env-egress。多いときは間引く）
-		ip daddr @lan4 limit rate 10/minute log prefix "agent-env-egress: "
-		ip6 daddr @lan6 limit rate 10/minute log prefix "agent-env-egress: "
+		# 止めた通信を、送ったユーザーの UID とともに記録する（journalctl -k -g agent-env-egress。多いときは間引く）。
+		# この記録はアラートになる（system/monitoring/alerts-logs.yml の EgressBlocked）
+		ip daddr @lan4 limit rate 10/minute log prefix "agent-env-egress: " flags skuid
+		ip6 daddr @lan6 limit rate 10/minute log prefix "agent-env-egress: " flags skuid
 		# TCP は RST で拒否する（接続はすぐ失敗する）。ほかは ICMP で拒否する
 		ip daddr @lan4 meta l4proto tcp counter reject with tcp reset
 		ip6 daddr @lan6 meta l4proto tcp counter reject with tcp reset

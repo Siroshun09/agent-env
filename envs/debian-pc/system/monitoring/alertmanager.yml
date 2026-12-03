@@ -1,0 +1,29 @@
+# Alertmanager の設定。bootstrap.sh が /etc/agent-env/monitoring/alertmanager.yml に配置する。
+# アラートの条件は alerts-metrics.yml と alerts-logs.yml。同じ名前のアラートは 1 つの通知にまとめる。
+route:
+  receiver: discord
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 24h
+  routes:
+    # ログの出来事（kind: event）は数分で解消扱いになるので、解消の通知は送らない。
+    # 起きた時刻の区切り（at。alerts-logs.yml）ごとに分けて通知する（前に通知したものを次の通知に含めない）
+    - matchers: ['kind="event"']
+      receiver: discord-event
+      group_by: [alertname, at]
+
+# 説明（annotations の summary）は、ログに含まれる SSH のユーザー名など外部の入力を含む。
+# Discord の埋め込みの中ではメンション（@everyone など）は通知されない
+receivers:
+  - name: discord
+    discord_configs:
+      - webhook_url_file: /run/credentials/agent-env-alertmanager.service/discord-webhook
+        title: '{{ if eq .Status "resolved" }}解消: {{ end }}{{ .CommonAnnotations.title }}'
+        message: '{{ range .Alerts }}- {{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+  - name: discord-event
+    discord_configs:
+      - webhook_url_file: /run/credentials/agent-env-alertmanager.service/discord-webhook
+        send_resolved: false
+        title: '{{ .CommonAnnotations.title }}'
+        message: '{{ range .Alerts }}- {{ .Annotations.summary }}{{ "\n" }}{{ end }}'

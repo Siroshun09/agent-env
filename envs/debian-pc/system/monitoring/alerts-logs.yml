@@ -1,0 +1,132 @@
+# システムのログ（agent-env-victorialogs-system）のアラートの条件（LogsQL）。bootstrap.sh が
+# /etc/agent-env/monitoring/alerts-logs.yml に配置し、agent-env-vmalert-logs が 1 分ごとに調べる。
+# annotations の title は通知のタイトル、summary は 1 件ごとの説明。
+#
+# 出来事のアラート（kind: event）は、直近 5 分のログを数え、あればアラートにする（数分後に解消扱いになり、解消の通知は送らない）。
+# stats by (...) の項目はアラートのラベルになり、値が違えば別の 1 件として通知する。Alertmanager は同じラベルのアラートを
+# 一度しか通知しない（解消した後に再び起きても、24 時間は通知しない）ので、起きた時刻の区切り（at）もラベルに含め、
+# 別の時刻に起きたものを通知する。at は時刻（_time。2026-12-03T17:48:05.123Z の形）の先頭で、16 文字なら分まで
+# （起きるたびに通知するもの）、13 文字なら時まで（繰り返し起きやすく、1 時間に 1 度でよいもの）
+#
+# ログの発信元は、journald が付けるフィールド（_UID、_EXE、_PID、_TRANSPORT）で確かめる。SYSLOG_IDENTIFIER とメッセージは
+# 書いたプロセスが自由に決められるので、エージェントも sshd や sudo のふりをしたログを書ける（logger -t sshd など）。
+# _UID は送ったプロセスのユーザーで、カーネルが渡すので偽れない（エージェントは root のログを書けない）
+groups:
+  - name: agent-env-logs
+    type: vlogs
+    rules:
+      # エージェント（agent と llama）が LAN・tailnet の機器に接続しようとして、ファイアウォールに止められた
+      # （system/network/egress.nft）。カーネルのログなので、エージェントが偽のログを書いても当たらない
+      - alert: EgressBlocked
+        expr: >-
+          _time:5m _TRANSPORT:kernel "agent-env-egress:"
+          | extract "DST=<dst> "
+          | extract "UID=<uid> "
+          | extract_regexp "^(?P<at>.{13})" from _time
+          | stats by (at, dst, uid) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: エージェントが LAN・tailnet の機器に接続しようとしました
+          summary: 'UID {{ $labels.uid }} から {{ $labels.dst }} へ {{ $value }} 回（確認: journalctl -k -g agent-env-egress）'
+
+      # SSH のログイン（成功）。身に覚えのないものが無いか確かめる。sshd は root で動く
+      # （エージェントも sshd を自分のユーザーで起動してログを書けるので、実行ファイルでは確かめられない）。
+      # 同じ分の同じ接続元からのログインも 1 件ずつ通知するよう、接続元のポートもラベルに含める
+      - alert: SSHLogin
+        expr: >-
+          _time:5m _UID:="0" SYSLOG_IDENTIFIER:in(sshd, sshd-session) ~"^Accepted "
+          | extract "Accepted <method> for <user> from <ip> port <port> "
+          | extract_regexp "^(?P<at>.{16})" from _time
+          | stats by (at, user, ip, port, method) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: SSH でログインがありました
+          summary: '{{ $labels.user }}（{{ $labels.ip }} のポート {{ $labels.port }} から、{{ $labels.method }}）'
+
+      # SSH の認証の失敗。パスワードでのログインは無効なので、普段は起きない（LAN の別の機器からの試行を疑う）
+      - alert: SSHAuthFailure
+        expr: >-
+          _time:5m _UID:="0" SYSLOG_IDENTIFIER:in(sshd, sshd-session)
+          ("Invalid user" OR "authenticating user" OR "Failed " OR "maximum authentication attempts")
+          | extract_regexp "(?P<ip>[0-9A-Fa-f.:]+) port [0-9]+"
+          | extract_regexp "^(?P<at>.{13})" from _time
+          | stats by (at, ip) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: SSH の認証に失敗した接続がありました
+          summary: '{{ $labels.ip }} から {{ $value }} 回（確認: journalctl -u ssh）'
+
+      # sudo・su の失敗（パスワードの間違い、許可されていないユーザー・コマンド）。sudo・su は root の権限で動くが、
+      # ログを書くときのユーザー（_UID）は実行したユーザーのこともあるので、実行ファイル（_EXE）でも確かめる。
+      # エージェントがこれらを実行しても、書かれるのは本物のログになる
+      - alert: SudoFailure
+        expr: >-
+          _time:5m (_UID:="0" OR _EXE:in("/usr/bin/sudo", "/usr/bin/su")) SYSLOG_IDENTIFIER:in(sudo, su)
+          ("incorrect password attempt" OR "NOT in sudoers" OR "command not allowed" OR "authentication failure" OR "FAILED SU")
+          | extract_regexp "^\\s*(?P<user>[^\\s:]+) : "
+          | extract_regexp "^(?P<at>.{13})" from _time
+          | stats by (at, user) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: sudo・su に失敗しました
+          summary: '{{ if $labels.user }}{{ $labels.user }}: {{ end }}{{ $value }} 回（確認: journalctl -t sudo -t su）'
+
+      # root への昇格（sudo で root としてコマンドを実行した。失敗は SudoFailure）。owner の作業なら問題ない
+      - alert: RootCommand
+        expr: >-
+          _time:5m (_UID:="0" OR _EXE:="/usr/bin/sudo") SYSLOG_IDENTIFIER:sudo "USER=root ;" "COMMAND="
+          NOT ("incorrect password attempt" OR "NOT in sudoers" OR "command not allowed")
+          | extract_regexp "^\\s*(?P<user>[^\\s:]+) : "
+          | filter user:!root
+          | extract_regexp "^(?P<at>.{16})" from _time
+          | stats by (at, user) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: sudo で root としてコマンドが実行されました
+          summary: '{{ $labels.user }}: {{ $value }} 回（確認: journalctl -t sudo）'
+
+      # 居座りに使われる場所（sudoers、SSH の鍵、systemd のユニットなど）の書き換え（auditd。system/audit/agent-env.rules）。
+      # auditd のプラグイン（audisp-syslog）が root で送る。パッケージの導入・更新（dpkg）による書き換えは除く。
+      # apply.sh の後にも届くが、それは正常
+      - alert: WatchedFileChanged
+        expr: >-
+          _time:5m _UID:="0" "type=SYSCALL" ~'key="agent-env-'
+          | extract 'key="<key>"'
+          | extract 'exe="<exe>"'
+          | extract " auid=<auid> "
+          | filter exe:!in("/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/apt-get", "/usr/lib/apt/methods/http")
+          | extract_regexp "^(?P<at>.{16})" from _time
+          | stats by (at, key, exe, auid) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: 監視しているファイルが書き換えられました
+          summary: '{{ $labels.key }}: {{ $labels.exe }}（auid {{ $labels.auid }}、{{ $value }} 回。確認: sudo ausearch -k {{ $labels.key }} -i）'
+
+      # サービスの失敗（自動更新の apt-daily-upgrade、監視、エージェントのサービスなど）。PID 1 の systemd のログ
+      - alert: UnitFailed
+        expr: >-
+          _time:5m _PID:="1" SYSLOG_IDENTIFIER:systemd "Failed with result"
+          | extract "<unit>: Failed with result"
+          | extract_regexp "^(?P<at>.{16})" from _time
+          | stats by (at, unit) count() as n
+          | filter n:>0
+        labels: {kind: event}
+        annotations:
+          title: サービスが失敗しました
+          summary: '{{ $labels.unit }}（確認: journalctl -u {{ $labels.unit }}）'
+
+      # システムのログが届いていない（systemd-journal-upload が止まっているなど）。届かない間は、ほかのログのアラートも起きない。
+      # 動いている PC では、agent-env-security-metrics.timer の起動などで 1 分ごとにログが出る。
+      # 止まっていた間のログは後から届くが、アラートの対象（直近 5 分）からは外れるので、届いたログは画面で確かめる
+      - alert: SystemLogsStalled
+        expr: _time:10m | stats count() as n | filter n:<1
+        for: 5m
+        annotations:
+          title: システムのログが届いていません
+          summary: '直近 10 分に 1 件も届いていません（確認: systemctl status systemd-journal-upload）'

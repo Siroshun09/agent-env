@@ -1,0 +1,67 @@
+# アラートのための指標の保存（PC 内の 127.0.0.1:842 だけで待ち受ける）。agent-env-vmalert-metrics がアラートの条件を調べる。
+# 取りに行く対象は agent-env-victoriametrics と同じ（scrape.yml）。agent-env-victoriametrics は Claude Code と Codex から
+# 指標を受け取るので、エージェントも任意の指標を書き込める（/api/v1/import など）。アラートの判定に偽の指標を混ぜられないように分け、
+# エージェント（agent と llama）からは接続できないようにしている（system/network/egress.nft）。
+# 画面: Mac で ssh -N -L 8429:127.0.0.1:842 agent-box を実行したまま http://localhost:8429/vmui/
+# 状況確認: journalctl -u agent-env-victoriametrics-system
+[Unit]
+Description=VictoriaMetrics (metrics for alerts)
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=agent-env-victoriametrics-system
+# 削除などの管理用 API の鍵（bootstrap.sh が生成する。root しか読めない）。画面と問い合わせには不要
+LoadCredential=admin-key:/etc/agent-env/monitoring-admin.key
+# 指標は 90 日保存する。ディスクの空きが 5GiB を下回ったら書き込みを止める
+ExecStart=/usr/local/bin/victoria-metrics \
+  -httpListenAddr=127.0.0.1:842 \
+  -storageDataPath=%S/agent-env-victoriametrics-system \
+  -retentionPeriod=90d \
+  -storage.minFreeDiskSpaceBytes=5GiB \
+  -promscrape.config=/etc/agent-env/monitoring/scrape.yml \
+  -selfScrapeInterval=30s \
+  -configAuthKey=file://%d/admin-key \
+  -deleteAuthKey=file://%d/admin-key \
+  -flagsAuthKey=file://%d/admin-key \
+  -forceFlushAuthKey=file://%d/admin-key \
+  -forceMergeAuthKey=file://%d/admin-key \
+  -logNewSeriesAuthKey=file://%d/admin-key \
+  -metricNamesStatsResetAuthKey=file://%d/admin-key \
+  -pprofAuthKey=file://%d/admin-key \
+  -reloadAuthKey=file://%d/admin-key \
+  -search.resetCacheAuthKey=file://%d/admin-key \
+  -snapshotAuthKey=file://%d/admin-key
+Restart=on-failure
+RestartSec=10
+# エージェントと llama-server を優先する
+MemoryMax=1G
+CPUWeight=20
+IOWeight=20
+# 外部とは通信しない（PC 内の 127.0.0.1 だけ）
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# 1024 番未満のポートで待ち受ける（root と、この権限を持つものしか確保できない）。エージェントが先に同じポートで
+# 待ち受けて、偽の応答を返したり送られたログを読んだりできないようにする
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
