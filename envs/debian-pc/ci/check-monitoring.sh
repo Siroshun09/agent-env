@@ -27,7 +27,7 @@ grep -q "アラートの通知先がありません" /tmp/bootstrap.log
 # 外から接続できるポートと再起動待ちの指標。システムのログの送信（systemd-journal-upload）は PC 内にだけ送る
 test -L /etc/systemd/system/timers.target.wants/agent-env-security-metrics.timer
 test -L /etc/systemd/system/multi-user.target.wants/systemd-journal-upload.service
-grep -qx 'URL=http://127.0.0.1:9429/insert/journald' /etc/systemd/journal-upload.conf.d/agent-env.conf
+grep -qx 'URL=http://127.0.0.1:942/insert/journald' /etc/systemd/journal-upload.conf.d/agent-env.conf
 grep -qx 'IPAddressDeny=any' /etc/systemd/system/systemd-journal-upload.service.d/agent-env.conf
 grep -qx 'StartLimitIntervalSec=0' /etc/systemd/system/systemd-journal-upload.service.d/agent-env.conf
 # 書き換えの記録（auditd）。コンテナでは読み込めないので、配置と journald への送信の設定だけを確かめる
@@ -54,7 +54,7 @@ grep -qx 'gpu_up 1' /var/lib/agent-env/node-exporter/gpu.prom
 grep -qx 'gpu_memory_used_bytes{gpu="0",name="Fake GPU"} 6420430848' /var/lib/agent-env/node-exporter/gpu.prom
 if grep -q '^gpu_fan_percent' /var/lib/agent-env/node-exporter/gpu.prom; then exit 1; fi
 # （curl … | grep -q だと、grep が先に終わったときに curl が失敗し、pipefail で失敗になるので、変数に受けてから調べる）
-metrics="$(curl -s http://127.0.0.1:9100/metrics)"
+metrics="$(curl -s http://127.0.0.1:910/metrics)"
 grep -q '^gpu_up 1$' <<< "${metrics}"
 grep -q '^node_filesystem_avail_bytes{' <<< "${metrics}"
 # VictoriaMetrics が node_exporter から取得できること

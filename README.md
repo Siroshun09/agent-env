@@ -258,9 +258,9 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 
   ファイルが無いあいだ、Alertmanager は起動せず、bootstrap は警告を出します。
 - システムのログ（journald）は、Claude Code と Codex のログとは別の VictoriaLogs（`agent-env-victorialogs-system.service`、90 日・上限 5GiB）に、systemd-journal-upload で送ります。指標も、アラートには画面用とは別の VictoriaMetrics（`agent-env-victoriametrics-system.service`）を使います。画面用は Claude Code と Codex から指標を受け取るので、エージェントも任意の指標を書き込めるためです。
-- これらとアラートの仕組み（vmalert、Alertmanager）には、エージェント（`agent` と `llama`）から接続できないようにしています（`system/network/egress.nft`）。アラートの判定に偽の指標を混ぜられたり、通知を止められたり（Alertmanager の silence）、owner が実行したコマンド（sudo のログ）などを含むログを読まれたりしないためです。
+- これらとアラートの仕組み（vmalert、Alertmanager）には、エージェント（`agent` と `llama`）から接続できないようにしています（`system/network/egress.nft`）。アラートの判定に偽の指標を混ぜられたり、通知を止められたり（Alertmanager の silence）、owner が実行したコマンド（sudo のログ）などを含むログを読まれたりしないためです。同じ理由で、これらは 1024 番未満のポートで待ち受け、エージェントが先に同じポートで待ち受けて成りすますこともできないようにしています（1024 番未満は root などしか確保できません）。
 - エージェントも sshd や sudo のふりをしたログを書けます（`logger -t sshd` など）。アラートの条件では、ログを書いたプロセスのユーザーと実行ファイル（journald が付ける `_UID`、`_EXE`）で発信元を確かめ、偽のログでは通知されないようにしています。
-- ログを調べるときは `ssh -N -L 9429:127.0.0.1:9429 agent-box` を実行したまま http://localhost:9429/select/vmui/ を、通知の状態や一時的な停止（silence）は `ssh -N -L 9093:127.0.0.1:9093 agent-box` を実行したまま http://localhost:9093/ を開きます。
+- ログを調べるときは `ssh -N -L 9429:127.0.0.1:942 agent-box` を実行したまま http://localhost:9429/select/vmui/ を、通知の状態や一時的な停止（silence）は `ssh -N -L 9093:127.0.0.1:909 agent-box` を実行したまま http://localhost:9093/ を開きます。
 - PC や Alertmanager が止まっているあいだは、何も通知されません（止まったこと自体も通知されません）。
 
 ## 更新

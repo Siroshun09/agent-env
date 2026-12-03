@@ -1,6 +1,6 @@
 # システムのログ（agent-env-victorialogs-system）のアラートの条件（alerts-logs.yml）を 1 分ごとに調べ、Alertmanager に送る。
 # 1 つの vmalert は問い合わせ先を 1 つしか持てないので、指標用（agent-env-vmalert-metrics）と分けている。
-# PC 内（127.0.0.1:8881）だけで待ち受け、エージェント（agent と llama）からは接続できない（system/network/egress.nft）。
+# PC 内（127.0.0.1:881）だけで待ち受け、エージェント（agent と llama）からは接続できない（system/network/egress.nft）。
 # 状況確認: journalctl -u agent-env-vmalert-logs
 [Unit]
 Description=vmalert (alerts on system logs)
@@ -10,13 +10,13 @@ After=network.target agent-env-victorialogs-system.service
 DynamicUser=yes
 # VictoriaLogs は VictoriaMetrics と違い、受け取ったログをすぐ問い合わせに出すので、評価の時刻を遅らせない
 ExecStart=/usr/local/bin/vmalert \
-  -httpListenAddr=127.0.0.1:8881 \
-  -datasource.url=http://127.0.0.1:9429 \
+  -httpListenAddr=127.0.0.1:881 \
+  -datasource.url=http://127.0.0.1:942 \
   -rule.defaultRuleType=vlogs \
   -rule.evalDelay=0s \
   -rule=/etc/agent-env/monitoring/alerts-logs.yml \
   -evaluationInterval=1m \
-  -notifier.url=http://127.0.0.1:9093
+  -notifier.url=http://127.0.0.1:909
 Restart=on-failure
 RestartSec=10
 MemoryMax=256M
@@ -26,7 +26,10 @@ IOWeight=20
 IPAddressDeny=any
 IPAddressAllow=localhost
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
+# 1024 番未満のポートで待ち受ける（root と、この権限を持つものしか確保できない）。エージェントが先に同じポートで
+# 待ち受けて、偽の応答を返したり送られたログを読んだりできないようにする
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

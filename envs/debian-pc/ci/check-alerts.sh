@@ -3,18 +3,18 @@
 # bootstrap 済みの Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 set -euo pipefail
 
-# notified <タイトル> <説明に含むべき文字列> [件数]: その通知が件数（既定は 1）以上届くまで最大 90 秒待つ。
+# notified <タイトル> <説明に含むべき文字列>: その通知が届くまで最大 90 秒待つ。
 # 届かなければ、届いた通知とログを表示して失敗する
 notified() {
   for _ in $(seq 90); do
-    if jq -se --arg t "$1" --arg d "$2" --argjson n "${3:-1}" \
-      '[.[] | select(.embeds[0].title == $t and (.embeds[0].description | contains($d)))] | length >= $n' \
+    if jq -se --arg t "$1" --arg d "$2" \
+      'any(.[]; .embeds[0].title == $t and (.embeds[0].description | contains($d)))' \
       /tmp/mon/discord.jsonl > /dev/null 2>&1; then
       return 0
     fi
     sleep 1
   done
-  echo "通知が届きません: $1 / $2（${3:-1} 件）" >&2
+  echo "通知が届きません: $1 / $2" >&2
   cat /tmp/mon/discord.jsonl >&2 || true
   tail -n 20 /tmp/mon/agent-env-vmalert-*.log /tmp/mon/agent-env-alertmanager.service.log >&2
   return 1
@@ -36,11 +36,13 @@ entry() {
 {
   entry _TRANSPORT=kernel SYSLOG_IDENTIFIER=kernel \
     "MESSAGE=agent-env-egress: IN= OUT=eth0 SRC=192.168.1.5 DST=192.168.1.1 LEN=60 PROTO=TCP SPT=40000 DPT=80 UID=1001 GID=1001"
-  # 同じユーザー・接続元の SSH のログインが 2 分おきに 2 回。どちらも通知する
+  # 同じユーザー・接続元の SSH のログインが 2 分前に 1 回、今 2 回（同じ分）。どれも通知する
   ts="$(( $(date +%s) - 120 ))000000" entry _TRANSPORT=syslog _UID=0 _EXE=/usr/lib/openssh/sshd-session SYSLOG_IDENTIFIER=sshd-session \
     "MESSAGE=Accepted publickey for owner from 192.168.1.10 port 50000 ssh2: ED25519 SHA256:x"
   entry _TRANSPORT=syslog _UID=0 _EXE=/usr/lib/openssh/sshd-session SYSLOG_IDENTIFIER=sshd-session \
     "MESSAGE=Accepted publickey for owner from 192.168.1.10 port 50001 ssh2: ED25519 SHA256:x"
+  entry _TRANSPORT=syslog _UID=0 _EXE=/usr/lib/openssh/sshd-session SYSLOG_IDENTIFIER=sshd-session \
+    "MESSAGE=Accepted publickey for owner from 192.168.1.10 port 50002 ssh2: ED25519 SHA256:x"
   entry _TRANSPORT=syslog _UID=0 _EXE=/usr/lib/openssh/sshd-session SYSLOG_IDENTIFIER=sshd-session \
     "MESSAGE=Invalid user admin from 192.168.1.66 port 40001"
   # sudo のログを書くときのユーザーは、実行したユーザーのこともある（実行ファイルで確かめる）
@@ -76,8 +78,10 @@ rm -f /tmp/alerts.journal
 timeout 30 /usr/lib/systemd/systemd-journal-upload --follow=no --file=/tmp/alerts.journal
 
 notified "エージェントが LAN・tailnet の機器に接続しようとしました" "UID 1001 から 192.168.1.1 へ"
-# 同じユーザー・接続元の 2 回の SSH のログインは、別々に通知される
-notified "SSH でログインがありました" "owner（192.168.1.10 から、publickey）" 2
+# 同じユーザー・接続元の 3 回の SSH のログインは、どれも通知される
+for port in 50000 50001 50002; do
+  notified "SSH でログインがありました" "owner（192.168.1.10 のポート ${port} から、publickey）"
+done
 notified "SSH の認証に失敗した接続がありました" "192.168.1.66 から"
 notified "sudo・su に失敗しました" "agent: 1 回"
 notified "sudo で root としてコマンドが実行されました" "owner: 1 回"

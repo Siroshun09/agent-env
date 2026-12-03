@@ -362,13 +362,8 @@ systemctl enable systemd-journal-upload.service
 # 居座りに使われる場所の書き換えを auditd で記録し、journald にも送る（system/audit/）。
 # agent の systemd のユーザーユニットの置き場所は、監視のために先に作っておく（無いと規則を読み込めない）
 runuser -u "${AGENT_USER}" -- mkdir -p "/home/${AGENT_USER}/.config/systemd/user"
-audit_changed=false
-if ! cmp -s "${ENV_DIR}/system/audit/agent-env.rules" /etc/audit/rules.d/agent-env.rules \
-  || ! cmp -s "${ENV_DIR}/system/audit/agent-env-syslog.conf" /etc/audit/plugins.d/agent-env-syslog.conf; then
-  install -m 0640 "${ENV_DIR}/system/audit/agent-env.rules" /etc/audit/rules.d/agent-env.rules
-  install -m 0640 "${ENV_DIR}/system/audit/agent-env-syslog.conf" /etc/audit/plugins.d/agent-env-syslog.conf
-  audit_changed=true
-fi
+install -m 0640 "${ENV_DIR}/system/audit/agent-env.rules" /etc/audit/rules.d/agent-env.rules
+install -m 0640 "${ENV_DIR}/system/audit/agent-env-syslog.conf" /etc/audit/plugins.d/agent-env-syslog.conf
 # Codex は指標の送り方（累積）を環境変数でしか指定できないので、ログインシェルに設定する
 # （Claude Code から起動した Codex は、Claude Code の管理者用の設定の env を引き継ぐ）
 install -m 0644 "${ENV_DIR}/system/profile.d/agent-env-monitoring.sh" /etc/profile.d/
@@ -382,11 +377,10 @@ if [[ -d /run/systemd/system ]]; then
   fi
   if has_nvidia_gpu; then systemctl start --no-block agent-env-gpu-metrics.timer; fi
   systemctl start --no-block agent-env-security-metrics.timer
-  if [[ "${audit_changed}" == true ]]; then
-    augenrules --load
-    # 設定（plugins.d）を読み直す
-    systemctl reload auditd.service
-  fi
+  # 監視の規則は毎回読み込む（前回の読み込みに失敗していても、ファイルが同じだからと飛ばさない）。
+  # 失敗すれば bootstrap も失敗する。設定（plugins.d）も読み直す
+  augenrules --load
+  systemctl reload auditd.service
 fi
 
 log "Mac のブラウザから接続するためのサービス"

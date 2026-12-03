@@ -1,8 +1,8 @@
-# アラートのための指標の保存（PC 内の 127.0.0.1:8429 だけで待ち受ける）。agent-env-vmalert-metrics がアラートの条件を調べる。
+# アラートのための指標の保存（PC 内の 127.0.0.1:842 だけで待ち受ける）。agent-env-vmalert-metrics がアラートの条件を調べる。
 # 取りに行く対象は agent-env-victoriametrics と同じ（scrape.yml）。agent-env-victoriametrics は Claude Code と Codex から
 # 指標を受け取るので、エージェントも任意の指標を書き込める（/api/v1/import など）。アラートの判定に偽の指標を混ぜられないように分け、
 # エージェント（agent と llama）からは接続できないようにしている（system/network/egress.nft）。
-# 画面: Mac で ssh -N -L 8429:127.0.0.1:8429 agent-box を実行したまま http://localhost:8429/vmui/
+# 画面: Mac で ssh -N -L 8429:127.0.0.1:842 agent-box を実行したまま http://localhost:8429/vmui/
 # 状況確認: journalctl -u agent-env-victoriametrics-system
 [Unit]
 Description=VictoriaMetrics (metrics for alerts)
@@ -15,7 +15,7 @@ StateDirectory=agent-env-victoriametrics-system
 LoadCredential=admin-key:/etc/agent-env/monitoring-admin.key
 # 指標は 90 日保存する。ディスクの空きが 5GiB を下回ったら書き込みを止める
 ExecStart=/usr/local/bin/victoria-metrics \
-  -httpListenAddr=127.0.0.1:8429 \
+  -httpListenAddr=127.0.0.1:842 \
   -storageDataPath=%S/agent-env-victoriametrics-system \
   -retentionPeriod=90d \
   -storage.minFreeDiskSpaceBytes=5GiB \
@@ -42,7 +42,10 @@ IOWeight=20
 IPAddressDeny=any
 IPAddressAllow=localhost
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
+# 1024 番未満のポートで待ち受ける（root と、この権限を持つものしか確保できない）。エージェントが先に同じポートで
+# 待ち受けて、偽の応答を返したり送られたログを読んだりできないようにする
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

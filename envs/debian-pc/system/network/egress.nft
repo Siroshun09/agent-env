@@ -41,9 +41,9 @@ table inet agent_env_egress {
 	}
 
 	chain agent {
-		# アラートの仕組み: agent-env-victoriametrics-system（8429）、agent-env-victorialogs-system（9429）、agent-env-vmalert-*（8880、8881）、agent-env-alertmanager（9093）
-		ip daddr 127.0.0.0/8 tcp dport { 8429, 8880, 8881, 9093, 9429 } counter reject with tcp reset
-		ip6 daddr ::1 tcp dport { 8429, 8880, 8881, 9093, 9429 } counter reject with tcp reset
+		# アラートの仕組み: agent-env-victoriametrics-system（842）、agent-env-victorialogs-system（942）、agent-env-vmalert-*（880、881）、agent-env-alertmanager（909）
+		ip daddr 127.0.0.0/8 tcp dport { 842, 880, 881, 909, 942 } counter reject with tcp reset
+		ip6 daddr ::1 tcp dport { 842, 880, 881, 909, 942 } counter reject with tcp reset
 		meta l4proto { tcp, udp } th dport 53 return
 		# 止めた通信を、送ったユーザーの UID とともに記録する（journalctl -k -g agent-env-egress。多いときは間引く）。
 		# この記録はアラートになる（system/monitoring/alerts-logs.yml の EgressBlocked）

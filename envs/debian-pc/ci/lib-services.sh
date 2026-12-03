@@ -24,7 +24,8 @@ mon_init() {
   chown -R nobody /tmp/mon
 }
 
-# run_unit <ユニット名>: ユニットの ExecStart をそのまま nobody で、バックグラウンドで実行する（%S と %d は一時ディレクトリに置き換える）
+# run_unit <ユニット名>: ユニットの ExecStart をそのまま nobody で、バックグラウンドで実行する（%S と %d は一時ディレクトリに置き換える）。
+# アラートの仕組みは 1024 番未満のポートで待ち受けるので、ユニットの AmbientCapabilities と同じ権限を渡す
 run_unit() {
   local cmd
   cmd="$(sed -n '/^ExecStart=/,/[^\\]$/p' "/etc/systemd/system/$1" | sed -e 's/^ExecStart=//' -e 's/\\$//' | tr '\n' ' ')"
@@ -39,7 +40,8 @@ run_unit() {
   # vmalert も、それに合わせて評価の時刻を遅らせない
   if [[ "$1" == agent-env-victoriametrics*.service ]]; then cmd="${cmd} -search.latencyOffset=0s"; fi
   if [[ "$1" == agent-env-vmalert-metrics.service ]]; then cmd="${cmd} -rule.evalDelay=0s"; fi
-  (setpriv --reuid=nobody --regid=nogroup --clear-groups bash -c "exec ${cmd}" > "/tmp/mon/$1.log" 2>&1 &)
+  (setpriv --reuid=nobody --regid=nogroup --clear-groups --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
+    bash -c "exec ${cmd}" > "/tmp/mon/$1.log" 2>&1 &)
 }
 
 # wait_url <URL>...: どの URL も応答するまで、最大 30 秒ずつ待つ。応答しなければ、サービスのログを表示して失敗する

@@ -31,18 +31,19 @@ groups:
           summary: 'UID {{ $labels.uid }} から {{ $labels.dst }} へ {{ $value }} 回（確認: journalctl -k -g agent-env-egress）'
 
       # SSH のログイン（成功）。身に覚えのないものが無いか確かめる。sshd は root で動く
-      # （エージェントも sshd を自分のユーザーで起動してログを書けるので、実行ファイルでは確かめられない）
+      # （エージェントも sshd を自分のユーザーで起動してログを書けるので、実行ファイルでは確かめられない）。
+      # 同じ分の同じ接続元からのログインも 1 件ずつ通知するよう、接続元のポートもラベルに含める
       - alert: SSHLogin
         expr: >-
           _time:5m _UID:="0" SYSLOG_IDENTIFIER:in(sshd, sshd-session) ~"^Accepted "
-          | extract "Accepted <method> for <user> from <ip> port "
+          | extract "Accepted <method> for <user> from <ip> port <port> "
           | extract_regexp "^(?P<at>.{16})" from _time
-          | stats by (at, user, ip, method) count() as n
+          | stats by (at, user, ip, port, method) count() as n
           | filter n:>0
         labels: {kind: event}
         annotations:
           title: SSH でログインがありました
-          summary: '{{ $labels.user }}（{{ $labels.ip }} から、{{ $labels.method }}）'
+          summary: '{{ $labels.user }}（{{ $labels.ip }} のポート {{ $labels.port }} から、{{ $labels.method }}）'
 
       # SSH の認証の失敗。パスワードでのログインは無効なので、普段は起きない（LAN の別の機器からの試行を疑う）
       - alert: SSHAuthFailure

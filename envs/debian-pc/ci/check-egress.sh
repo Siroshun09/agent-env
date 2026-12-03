@@ -20,13 +20,22 @@ done
 timeout 5 bash -c "exec 3<>/dev/tcp/192.168.255.1/80" 2> /tmp/egress.err || true
 if grep -q "Connection refused" /tmp/egress.err; then echo "root -> 192.168.255.1"; exit 1; fi
 # アラートの仕組み（monitoring-up が起動している）には、root はつながり、agent と llama はすぐ拒否される
-for port in 8429 8880 8881 9093 9429; do
+for port in 842 880 881 909 942; do
   bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}"
   for u in agent llama; do
     if runuser -u "${u}" -- timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}" 2> /tmp/egress.err; then
       echo "${u} -> 127.0.0.1:${port}"; exit 1
     fi
     grep -q "Connection refused" /tmp/egress.err || { echo "${u} -> 127.0.0.1:${port}"; cat /tmp/egress.err; exit 1; }
+  done
+done
+# アラートの仕組みのポート（node_exporter の 910 も）は、agent と llama が先に確保して待ち受けることもできない
+for port in 842 880 881 909 910 942; do
+  for u in agent llama; do
+    if runuser -u "${u}" -- python3 -c "import socket; socket.socket().bind(('0.0.0.0', ${port}))" 2> /tmp/egress.err; then
+      echo "${u} が ${port} 番を確保できました"; exit 1
+    fi
+    grep -q "Permission denied" /tmp/egress.err || { echo "${u} -> :${port}"; cat /tmp/egress.err; exit 1; }
   done
 done
 python3 -m http.server -b 127.0.0.1 18080 > /dev/null 2>&1 &

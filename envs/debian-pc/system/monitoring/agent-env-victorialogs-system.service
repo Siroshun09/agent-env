@@ -1,8 +1,8 @@
-# システムのログ（journald）の保存と、ログを見る画面（vmui）。PC 内（127.0.0.1:9429）だけで待ち受ける。
+# システムのログ（journald）の保存と、ログを見る画面（vmui）。PC 内（127.0.0.1:942）だけで待ち受ける。
 # systemd-journal-upload が送り、vmalert（agent-env-vmalert-logs）がアラートの条件を調べる。
 # owner が実行したコマンド（sudo のログ）なども含むので、Claude Code と Codex のログ（agent-env-victorialogs）とは分け、
 # エージェント（agent と llama）からは接続できないようにしている（system/network/egress.nft）。
-# 画面: Mac で ssh -N -L 9429:127.0.0.1:9429 agent-box を実行したまま http://localhost:9429/select/vmui/
+# 画面: Mac で ssh -N -L 9429:127.0.0.1:942 agent-box を実行したまま http://localhost:9429/select/vmui/
 # 状況確認: journalctl -u agent-env-victorialogs-system
 [Unit]
 Description=VictoriaLogs (system logs)
@@ -15,7 +15,7 @@ StateDirectory=agent-env-victorialogs-system
 LoadCredential=admin-key:/etc/agent-env/monitoring-admin.key
 # ログは 90 日保存し、5GiB を超えたら古い日から消す。ディスクの空きが 5GiB を下回ったら書き込みを止める
 ExecStart=/usr/local/bin/victoria-logs \
-  -httpListenAddr=127.0.0.1:9429 \
+  -httpListenAddr=127.0.0.1:942 \
   -storageDataPath=%S/agent-env-victorialogs-system \
   -retentionPeriod=90d \
   -retention.maxDiskSpaceUsageBytes=5GiB \
@@ -37,7 +37,10 @@ IOWeight=20
 IPAddressDeny=any
 IPAddressAllow=localhost
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
+# 1024 番未満のポートで待ち受ける（root と、この権限を持つものしか確保できない）。エージェントが先に同じポートで
+# 待ち受けて、偽の応答を返したり送られたログを読んだりできないようにする
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
