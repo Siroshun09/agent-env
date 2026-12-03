@@ -140,7 +140,7 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
    - 設定は Tailscale に保存され、再起動しても残ります。公開されるのは PC が接続している間だけです。やめるときは `sudo tailscale serve reset` を実行します。
 3. iPhone などに Tailscale のアプリを入れ、同じアカウントでログインします。
 
-使うときは、端末の Tailscale を接続し、一覧のページの URL を開きます。tailnet からは、最初にログイン画面が開くので、ブラウザの端末と同じユーザー名（`agent`）とパスワード（`sudo cat /etc/agent-env/terminal.env`）でログインします。万一、tailnet に不正な端末が入っても、監視やログの画面を見られないようにするためです。ログインは Cookie で 12 時間有効で、一覧のページで 1 回ログインすれば、ほかの画面（別のポート）も開けます。ゲートウェイを再起動すると、ログアウトします。ブラウザの端末は、これとは別に、ttyd 自身もパスワードを求めます。SSH の転送で開く `*.localhost` では、SSH の認証で足りるのでログインは求めません。ログインを求めるかは、ゲートウェイがどの入口（SSH の転送用の 8700、tailnet 用の 8701）で受けたかで決め、送る側が自由に決められる Host ヘッダーでは決めません。iPhone のキーボードには Esc や Ctrl が無いので、文字の入力とペースト以外の操作はしにくいです。
+使うときは、端末の Tailscale を接続し、一覧のページの URL を開きます。tailnet からは、最初にログイン画面が開くので、ブラウザの端末と同じユーザー名（`agent`）とパスワード（`sudo cat /etc/agent-env/terminal.env`）でログインします。万一、tailnet に不正な端末が入っても、監視やログの画面を見られないようにするためです。ログインは Cookie で 12 時間有効で、一覧のページで 1 回ログインすれば、ほかの画面（別のポート）も開けます。ゲートウェイを再起動すると、ログアウトします。ブラウザの端末（ttyd）と読むだけのページも同じパスワードを求めますが、tailnet からはログイン済みなので、ゲートウェイが代わりに送ります（iPhone などの Safari は WebSocket の接続にパスワードを付けないので、ブラウザに任せると端末に接続できないため）。SSH の転送で開く `*.localhost` では、SSH の認証で足りるのでログインは求めません。ログインを求めるかは、ゲートウェイがどの入口（SSH の転送用の 8700、tailnet 用の 8701）で受けたかで決め、送る側が自由に決められる Host ヘッダーでは決めません。iPhone のキーボードには Esc や Ctrl が無いので、文字の入力とペースト以外の操作はしにくいです。
 
 ### ブラウザで開く画面
 `ssh -N agent-box` を実行したまま、Mac のブラウザで http://agent-box.localhost を開くと、PC 内の画面の一覧が表示されます。
@@ -175,7 +175,7 @@ PC が起動すると、次のサービスが起動します。「エージェ�
 | | 使い方 | 仕組み |
 |---|---|---|
 | ブラウザの端末（Claude Code、Codex など） | `ssh -N agent-box` を実行したまま、ブラウザで http://term.agent-box.localhost を開きます。ユーザー名は `agent`、パスワードは `ssh agent-box sudo cat /etc/agent-env/terminal.env` で確認します。`claude`、`codex` をそのまま起動できます。Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択でき、選択した文字はクリップボードにコピーされます。貼り付けは Cmd+V です | ttyd と tmux（`agent-env-terminal.service`）。ブラウザを閉じても作業は続き、開き直すと同じ画面に戻ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイを通して開きます |
-| 端末の内容を読むだけのページ（スマホで文字を選んでコピーするため） | http://term.agent-box.localhost/view/ を開きます（tailnet からは端末と同じ 8443 番の `/view/`）。ユーザー名とパスワードはブラウザの端末と同じです。tmux のペインの一覧から選ぶと、内容（スクロールバック 2000 行）をテキストで表示します。自動では更新しないので、「更新」で取り直します。入力はできません | `tools/tmux-viewer`（`agent-env-tmux-viewer.service`）。ブラウザの端末の tmux から、`agent` ユーザーとして内容を読み取ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが `/view/` の下だけを振り分けます |
+| 端末の内容を読むだけのページ（スマホで文字を選んでコピーするため） | http://term.agent-box.localhost/view/ を開きます（tailnet からは端末と同じ 8443 番の `/view/`）。ユーザー名とパスワードはブラウザの端末と同じです（tailnet からはログインだけで開けます）。tmux のペインの一覧から選ぶと、内容（スクロールバック 2000 行）をテキストで表示します。自動では更新しないので、「更新」で取り直します。入力はできません | `tools/tmux-viewer`（`agent-env-tmux-viewer.service`）。ブラウザの端末の tmux から、`agent` ユーザーとして内容を読み取ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが `/view/` の下だけを振り分けます |
 
 どのセッションも `agent` ユーザーの `~/work` で始まります。ブラウザの端末の tmux と bash は、[dotfiles](https://github.com/Siroshun09/dotfiles) の `.tmux.conf` と `.bashrc` を使います（bootstrap が `~/dotfiles` に clone して最新にし、シンボリックリンクを張ります。動作中の tmux には `tmux source ~/.tmux.conf` で反映します）。リポジトリの clone や worktree の作成はエージェントに任せます。
 
