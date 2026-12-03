@@ -322,7 +322,7 @@ for f in scrape.yml alerts-metrics.yml alerts-logs.yml alertmanager.yml; do
   install_if_changed "${ENV_DIR}/system/monitoring/${f}" "/etc/agent-env/monitoring/${f}" 0644
 done
 # アラートの通知先（Discord の Webhook の URL）。秘密情報なのでリポジトリには入れず、管理者が置く（README の「監視」）。
-# 無ければ Alertmanager は起動しない（ユニットの ConditionPathExists）
+# 無いか空なら Alertmanager は起動しない（ユニットの ConditionFileNotEmpty）
 if [[ -s /etc/agent-env/alert-discord-webhook ]]; then
   chown root:root /etc/agent-env/alert-discord-webhook
   chmod 0600 /etc/agent-env/alert-discord-webhook

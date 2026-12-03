@@ -22,7 +22,7 @@ done
 grep -qx 'PrivateNetwork=yes' /src/envs/debian-pc/system/monitoring/agent-env-gpu-metrics.service
 # Alertmanager は Discord に送るので外と通信できる。Webhook の URL が無ければ起動しない
 test -L /etc/systemd/system/multi-user.target.wants/agent-env-alertmanager.service
-grep -qx 'ConditionPathExists=/etc/agent-env/alert-discord-webhook' /etc/systemd/system/agent-env-alertmanager.service
+grep -qx 'ConditionFileNotEmpty=/etc/agent-env/alert-discord-webhook' /etc/systemd/system/agent-env-alertmanager.service
 grep -q "アラートの通知先がありません" /tmp/bootstrap.log
 # 外から接続できるポートと再起動待ちの指標。システムのログの送信（systemd-journal-upload）は PC 内にだけ送る
 test -L /etc/systemd/system/timers.target.wants/agent-env-security-metrics.timer

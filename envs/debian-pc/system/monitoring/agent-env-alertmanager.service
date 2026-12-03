@@ -1,14 +1,14 @@
 # vmalert から受け取ったアラートをまとめて Discord に送る（alertmanager.yml）。PC 内（127.0.0.1:909）だけで待ち受ける。
 # 通知を止める操作（silence）ができるので、エージェント（agent と llama）からは接続できない（system/network/egress.nft）。
 # Discord の Webhook の URL は /etc/agent-env/alert-discord-webhook に置く（root だけが読める。README の「監視」）。
-# 無ければ起動しない（URL を置いた後に sudo systemctl start agent-env-alertmanager）。
+# 無いか空なら起動しない。起動時に読み込むので、URL を置いた後（変えた後も）は sudo systemctl restart agent-env-alertmanager。
 # 画面: Mac で ssh -N -L 9093:127.0.0.1:909 agent-box を実行したまま http://localhost:9093/
-# 状況確認: journalctl -u agent-env-alertmanager
+# 状況確認: sudo journalctl -u agent-env-alertmanager
 [Unit]
 Description=Alertmanager (send alerts to Discord)
 Wants=network-online.target
 After=network-online.target
-ConditionPathExists=/etc/agent-env/alert-discord-webhook
+ConditionFileNotEmpty=/etc/agent-env/alert-discord-webhook
 
 [Service]
 DynamicUser=yes
