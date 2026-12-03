@@ -91,15 +91,19 @@ groups:
           summary: '{{ $labels.user }}: {{ $value }} 回（確認: journalctl -t sudo）'
 
       # 居座りに使われる場所（sudoers、SSH の鍵、systemd のユニットなど）の書き換え（auditd。system/audit/agent-env.rules）。
-      # auditd のプラグイン（audisp-syslog）が root で送る。パッケージの導入・更新（dpkg）による書き換えは除く。
-      # apply.sh の後にも届くが、それは正常
+      # auditd のプラグイン（audisp-syslog）が root で送る。次の書き換えは除く:
+      #   - パッケージの導入・更新（dpkg、apt）
+      #   - owner（auid 1000。preseed.cfg）が sudo で root として行ったもの（apply.sh など）。sudo の実行は RootCommand で通知している。
+      #     owner のまま（root にならずに）書き換えたもの（~/.ssh の鍵など）は通知する
       - alert: WatchedFileChanged
         expr: >-
           _time:5m _UID:="0" "type=SYSCALL" ~'key="agent-env-'
           | extract 'key="<key>"'
           | extract 'exe="<exe>"'
           | extract " auid=<auid> "
+          | extract " uid=<uid> "
           | filter exe:!in("/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/apt-get", "/usr/lib/apt/methods/http")
+          | filter !(auid:="1000" uid:="0")
           | extract_regexp "^(?P<at>.{16})" from _time
           | stats by (at, key, exe, auid) count() as n
           | filter n:>0
