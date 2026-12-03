@@ -1,0 +1,55 @@
+# macOS（bash 3.2・BSD 系コマンド）で envs/debian-pc/build-iso.sh が動くことを確認する。
+# macOS の runner は待ち時間が長いので、macOS で実行されるファイルが変わった PR だけで実行する
+# （ISO に入れるだけのファイルは、env-debian-pc.yml の build-iso が Linux で確かめる）。
+# macOS の runner は入れ子の仮想化ができず container / docker が動かないので、build-iso.sh を直接実行する。
+name: env/debian-pc (macOS)
+
+on:
+  pull_request:
+    paths:
+      - "envs/debian-pc/build-iso.sh"
+      - "envs/debian-pc/iso.conf"
+      - "envs/debian-pc/ci/check-iso.sh"
+      - ".github/workflows/env-debian-pc-macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: envs/debian-pc
+
+jobs:
+  build-iso:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # ISO に同梱する git bundle に履歴が必要
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agent-env
+          key: debian-iso-${{ hashFiles('envs/debian-pc/iso.conf') }}
+      - name: install tools
+        run: |
+          # 標準の LibreSSL は openssl passwd -6 に対応していない
+          brew install xorriso openssl@3
+          echo "$(brew --prefix openssl@3)/bin" >> "${GITHUB_PATH}"
+      - name: build
+        run: |
+          # ログ（パスワードを含む）と鍵はリポジトリ外に置く。リポジトリ内だと未コミットの変更とみなされる
+          ssh-keygen -q -t ed25519 -N '' -f "${RUNNER_TEMP}/ci-key"
+          ./build-iso.sh --ssh-key "${RUNNER_TEMP}/ci-key.pub" --allow-non-main > "${RUNNER_TEMP}/build.log"
+      - name: check ISO contents
+        run: ci/check-iso.sh
+      - name: remove ISO (contains a password)
+        if: always()
+        working-directory: .
+        run: rm -rf out "${RUNNER_TEMP}/build.log" "${RUNNER_TEMP}"/ci-key*
