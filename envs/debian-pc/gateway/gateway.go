@@ -29,6 +29,9 @@ var tailnetPorts = map[string]string{
 //go:embed web
 var web embed.FS
 
+// terminalUser は、ブラウザの端末（ttyd）と tailnet の入口のログインのユーザー名（system/agent-env-terminal.service の -c と合わせる）
+const terminalUser = "agent"
+
 type upstreams struct {
 	term, view, llm, metrics, logs *url.URL
 }
@@ -93,14 +96,20 @@ func newHandler(up upstreams, m *metrics) http.Handler {
 // tailnet から届くリクエストには、ホスト名を確認する前に、必ずログインを求める（ログイン画面を除く）。
 // tailscale serve は Host ヘッダーを確かめずに中継するので、Host を *.localhost にしてもログインは省けない
 func newTailnetHandler(up upstreams, host, password string, m *metrics) http.Handler {
-	return newTailnetAuth(host, "agent", password, m).wrap(tailnetSites(up, host, m))
+	return newTailnetAuth(host, terminalUser, password, m).wrap(tailnetSites(up, host, password, m))
 }
 
-// tailnetSites は、tailnet の入口の画面を、ポートで振り分けるハンドラーを返す
-func tailnetSites(up upstreams, host string, m *metrics) http.Handler {
+// tailnetSites は、tailnet の入口の画面を、ポートで振り分けるハンドラーを返す。
+// 端末には、ブラウザの代わりにゲートウェイが端末のパスワード（Basic 認証）を付ける。iPhone などの Safari（WebKit）は、
+// WebSocket の接続に Basic 認証を付けないので、ttyd に拒否されて接続できないため。tailnet の入口のログインは
+// 端末と同じユーザー名とパスワードなので、ログインした人に端末のパスワードを改めて求めないだけで、確認が弱くなることはない
+func tailnetSites(up upstreams, host, password string, m *metrics) http.Handler {
 	sites := map[string]site{}
 	for name, s := range screens(up, m) {
 		s.scheme = "https"
+		if name == "term" {
+			s.handler = withBasicAuth(s.handler, terminalUser, password)
+		}
 		sites[net.JoinHostPort(hostname(host), tailnetPorts[name])] = s
 	}
 	return guard(entryTailnet, sites, m)
@@ -210,6 +219,15 @@ func isNavigation(r *http.Request) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 		r.Header.Get("Sec-Fetch-Mode") == "navigate" &&
 		r.Header.Get("Sec-Fetch-Dest") == "document"
+}
+
+// withBasicAuth は、Basic 認証の Authorization ヘッダーを付けて（ブラウザが付けたものは置き換えて）h に渡すハンドラーを返す
+func withBasicAuth(h http.Handler, user, password string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.Clone(r.Context())
+		r.SetBasicAuth(user, password)
+		h.ServeHTTP(w, r)
+	})
 }
 
 // newProxy は target にそのまま中継するハンドラーを返す。WebSocket と SSE も扱える。

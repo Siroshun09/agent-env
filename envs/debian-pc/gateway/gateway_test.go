@@ -499,12 +499,19 @@ func TestTailnetAuth(t *testing.T) {
 		})
 	}
 
-	// 振り分け先には、セッションの Cookie を渡さない。ほかの Cookie と、端末（ttyd）の Basic 認証はそのまま届く
-	header := withSession(token, basic("agent", tailnetPassword))
+	// 振り分け先には、セッションの Cookie を渡さない。ほかの Cookie はそのまま届く。
+	// 端末には、ゲートウェイが端末のパスワード（Basic 認証）を付ける（ブラウザが付けたものは置き換える）。ほかの画面には付けない
+	header := withSession(token, basic("agent", "wrong"))
 	header["Cookie"] += "; other=1"
-	_, body := get(t, gw, "GET", "agent-box.example.ts.net:8443", "/", header)
-	if want := "cookie=other=1 auth=Basic " + base64.StdEncoding.EncodeToString([]byte("agent:"+tailnetPassword)); !strings.Contains(body, want) {
-		t.Errorf("upstream got %q", body)
+	termAuth := "auth=Basic " + base64.StdEncoding.EncodeToString([]byte("agent:"+tailnetPassword))
+	for _, tt := range []struct{ host, path, want string }{
+		{"agent-box.example.ts.net:8443", "/", "term host=agent-box.example.ts.net:8443 path=/ query= cookie=other=1 " + termAuth + " "},
+		{"agent-box.example.ts.net:8443", "/view/", "view host=agent-box.example.ts.net:8443 path=/view/ query= cookie=other=1 " + termAuth + " "},
+		{"agent-box.example.ts.net:8446", "/vmui/", "metrics host=agent-box.example.ts.net:8446 path=/vmui/ query= cookie=other=1 auth=Basic " + base64.StdEncoding.EncodeToString([]byte("agent:wrong")) + " "},
+	} {
+		if _, body := get(t, gw, "GET", tt.host, tt.path, header); !strings.HasPrefix(body, tt.want) {
+			t.Errorf("%s%s: upstream got %q, want prefix %q", tt.host, tt.path, body, tt.want)
+		}
 	}
 }
 
@@ -559,7 +566,7 @@ func TestTailnetSessionExpiry(t *testing.T) {
 	a := newTailnetAuth(tailnetHost, "agent", tailnetPassword, m)
 	now := time.Now()
 	a.now = func() time.Time { return now }
-	gw := httptest.NewServer(a.wrap(tailnetSites(testUpstreams(t, nil), tailnetHost, m)))
+	gw := httptest.NewServer(a.wrap(tailnetSites(testUpstreams(t, nil), tailnetHost, tailnetPassword, m)))
 	t.Cleanup(gw.Close)
 	token := newSession(t, gw)
 
