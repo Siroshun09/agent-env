@@ -49,7 +49,9 @@ else
   echo
   git --no-pager diff --stat "${prev}" "${next}"
   echo
-  git diff "${prev}" "${next}" # 端末ではページャで表示される
+  # 端末ではページャで表示される。最後まで読まずにページャを閉じると git diff は失敗する（SIGPIPE）が、
+  # 表示を途中でやめただけなので、続けて承認を求める
+  git diff "${prev}" "${next}" || true
 fi
 echo
 read -r -p "${next:0:12} を反映して bootstrap を root で実行します。よければ yes と入力: " answer || answer=""
