@@ -9,7 +9,9 @@ git config --global init.defaultBranch main
 cp -r /src /work && rm -rf /work/.git && git -C /work init -q && git -C /work add -A && git -C /work commit -qm base
 git init -q --bare /remote.git && git -C /work push -q /remote.git main
 git clone -q /remote.git /opt/agent-env
-git -C /work commit -q --allow-empty -m next && git -C /work push -q /remote.git main
+# 反映するコミットは、差分がページャの 1 画面に収まらない大きさにする（下の「承認する」で、ページャを途中で閉じる）
+seq 100000 > /work/ci-large.txt
+git -C /work add ci-large.txt && git -C /work commit -qm next && git -C /work push -q /remote.git main
 apply=/opt/agent-env/envs/debian-pc/apply.sh
 base="$(git -C /opt/agent-env rev-parse HEAD)"
 next="$(git -C /work rev-parse HEAD)"
@@ -34,8 +36,8 @@ if printf 'no\n' | script -qec "${apply}" /dev/null > out.txt; then exit 1; fi
 grep -q "${next}" out.txt
 test "$(git -C /opt/agent-env rev-parse HEAD)" = "${base}"
 test ! -e /var/log/agent-env/apply.log
-# 承認する: 反映して bootstrap を実行し、ログに残す
-printf 'yes\n' | script -qec "${apply}" /dev/null
+# 承認する: 反映して bootstrap を実行し、ログに残す。差分のページャを途中で閉じても（1 行で終わるページャ）、承認に進む
+printf 'yes\n' | GIT_PAGER='head -n 1' script -qec "${apply}" /dev/null
 test "$(git -C /opt/agent-env rev-parse HEAD)" = "${next}"
 grep -q "START ${base} -> ${next}" /var/log/agent-env/apply.log
 grep -q "OK ${next}" /var/log/agent-env/apply.log
