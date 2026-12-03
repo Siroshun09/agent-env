@@ -242,21 +242,19 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 
 - 通知先は Discord の Webhook です。CI の通知（cve/debian-pc）とは別のチャンネルの Webhook を作り、URL を root だけが読めるファイルに置いてから Alertmanager を起動します（URL はリポジトリにも ISO にも入れません）。
 
-  ```bash
-  sudo install -m 0600 /dev/null /etc/agent-env/alert-discord-webhook
-  ```
-
   次のコマンドを実行したら、URL を貼り付けて Enter を押し、Ctrl-D で終えます（URL がシェルの履歴に残りません）。
 
   ```bash
-  sudo tee /etc/agent-env/alert-discord-webhook > /dev/null
+  sudo sh -c 'umask 077 && cat > /etc/agent-env/alert-discord-webhook'
   ```
+
+  Alertmanager はファイルを起動時に読み込むので、URL を置いた後（変えた後も）は再起動します。
 
   ```bash
-  sudo systemctl start agent-env-alertmanager
+  sudo systemctl restart agent-env-alertmanager
   ```
 
-  ファイルが無いあいだ、Alertmanager は起動せず、bootstrap は警告を出します。
+  ファイルが無いか空のあいだ、Alertmanager は起動せず、bootstrap は警告を出します。
 - システムのログ（journald）は、Claude Code と Codex のログとは別の VictoriaLogs（`agent-env-victorialogs-system.service`、90 日・上限 5GiB）に、systemd-journal-upload で送ります。指標も、アラートには画面用とは別の VictoriaMetrics（`agent-env-victoriametrics-system.service`）を使います。画面用は Claude Code と Codex から指標を受け取るので、エージェントも任意の指標を書き込めるためです。
 - これらとアラートの仕組み（vmalert、Alertmanager）には、エージェント（`agent` と `llama`）から接続できないようにしています（`system/network/egress.nft`）。アラートの判定に偽の指標を混ぜられたり、通知を止められたり（Alertmanager の silence）、owner が実行したコマンド（sudo のログ）などを含むログを読まれたりしないためです。同じ理由で、これらは 1024 番未満のポートで待ち受け、エージェントが先に同じポートで待ち受けて成りすますこともできないようにしています（1024 番未満は root などしか確保できません）。
 - エージェントも sshd や sudo のふりをしたログを書けます（`logger -t sshd` など）。アラートの条件では、ログを書いたプロセスのユーザーと実行ファイル（journald が付ける `_UID`、`_EXE`）で発信元を確かめ、偽のログでは通知されないようにしています。
