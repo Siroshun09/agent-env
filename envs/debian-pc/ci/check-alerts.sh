@@ -51,7 +51,10 @@ entry() {
   entry _TRANSPORT=syslog _UID=0 _EXE=/usr/bin/sudo SYSLOG_IDENTIFIER=sudo \
     "MESSAGE=   owner : TTY=pts/0 ; PWD=/home/owner ; USER=root ; COMMAND=/usr/bin/apt update"
   entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
-    'MESSAGE=type=SYSCALL msg=audit(1.1:1): arch=c000003e syscall=257 success=yes auid=1000 uid=0 comm="vim" exe="/usr/bin/vim.basic" key="agent-env-sudo"'
+    'MESSAGE=type=SYSCALL msg=audit(1.1:1): arch=c000003e syscall=257 success=yes auid=4294967295 uid=0 comm="vim" exe="/usr/bin/vim.basic" key="agent-env-sudo"'
+  # owner のまま（sudo なしで）書き換えた
+  entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
+    'MESSAGE=type=SYSCALL msg=audit(1.1:4): arch=c000003e syscall=257 success=yes auid=1000 uid=1000 comm="cp" exe="/usr/bin/cp" key="agent-env-ssh"'
   entry _TRANSPORT=journal _UID=0 _PID=1 SYSLOG_IDENTIFIER=systemd "MESSAGE=apt-daily-upgrade.service: Failed with result 'exit-code'."
 
   # 以下は当たらない（通知に 192.168.9.9 も spoof も dpkg も含まれない）。
@@ -69,7 +72,9 @@ entry() {
   entry _TRANSPORT=syslog _UID=1001 _EXE=/usr/bin/logger SYSLOG_IDENTIFIER=audisp-syslog \
     'MESSAGE=type=SYSCALL msg=audit(1.1:3): arch=c000003e syscall=257 success=yes auid=1001 uid=1001 comm="x" exe="/tmp/spoof" key="agent-env-sudo"'
   entry _TRANSPORT=journal _UID=1001 _PID=4242 SYSLOG_IDENTIFIER=systemd "MESSAGE=spoof.service: Failed with result 'exit-code'."
-  # パッケージの導入による書き換え
+  # パッケージの導入による書き換えと、owner が sudo で root として行った書き換え（apply.sh の bootstrap など）
+  entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
+    'MESSAGE=type=SYSCALL msg=audit(1.1:5): arch=c000003e syscall=257 success=yes auid=1000 uid=0 comm="install" exe="/usr/bin/install" key="agent-env-systemd"'
   entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
     'MESSAGE=type=SYSCALL msg=audit(1.1:2): arch=c000003e syscall=257 success=yes auid=4294967295 uid=0 comm="dpkg" exe="/usr/bin/dpkg" key="agent-env-systemd"'
 } > /tmp/alerts.export
@@ -86,6 +91,7 @@ notified "SSH の認証に失敗した接続がありました" "192.168.1.66 �
 notified "sudo・su に失敗しました" "agent: 1 回"
 notified "sudo で root としてコマンドが実行されました" "owner: 1 回"
 notified "監視しているファイルが書き換えられました" "agent-env-sudo: /usr/bin/vim.basic"
+notified "監視しているファイルが書き換えられました" "agent-env-ssh: /usr/bin/cp（auid 1000"
 notified "サービスが失敗しました" "apt-daily-upgrade.service"
 notified "解消: システムのログが届いていません" "直近 10 分に 1 件も届いていません"
 
@@ -102,7 +108,7 @@ grep -qx 'agent_env_reboot_pending_seconds 0' /var/lib/agent-env/node-exporter/s
 notified "PC の外から接続できるポートが開いています" "agent が tcp 0.0.0.0:18083 で待ち受けています"
 kill $!
 
-if grep -qE '192\.168\.9\.9|spoof|/usr/bin/dpkg' /tmp/mon/discord.jsonl; then
+if grep -qE '192\.168\.9\.9|spoof|/usr/bin/dpkg|/usr/bin/install' /tmp/mon/discord.jsonl; then
   echo "当たらないはずのログ・指標が通知されました" >&2
   cat /tmp/mon/discord.jsonl >&2
   exit 1
