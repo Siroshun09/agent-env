@@ -1,6 +1,6 @@
 # Go のツールのリリース（手動で起動する）。対象と、上げる版の桁（major、minor、patch）を選ぶ。
 # 共通のワークフロー（go-module-release.yml）が、次の版の算出、承認（environment の release）、タグとリリースの作成、
-# linux/amd64 のバイナリ（agent-env-<対象>-linux-amd64.tar.gz）の添付を行う。
+# linux/amd64 のバイナリ（agent-env-<対象>-linux-amd64.tar.gz）の添付を行う。リリースできたら、版を上げる PR を開く（update-pr）。
 # タグは Go のサブディレクトリのモジュールの慣習に合わせ、<ディレクトリ>/v<版>（例: envs/debian-pc/gateway/v1.2.3、tools/tmux-viewer/v1.2.3）になる。
 # v2 以上に上げるときは、先に go.mod のモジュール名の末尾を /v<メジャー> にしておく（Go のモジュールの規則）。
 name: release
@@ -43,3 +43,47 @@ jobs:
       target-arch: '["amd64"]'
       # CGO が有効な環境でもビルドの環境の glibc に依存しないよう、名前解決とユーザーの検索を Go の実装にして静的にリンクする
       build-arguments: 'build -mod=readonly -trimpath -tags netgo,osusergo -ldflags="-s -w"'
+
+  update-pr:
+    # リリースできたら、bootstrap.sh が入れる版（envs/debian-pc/tools.conf の <対象>_VERSION と <対象>_SHA256）を上げる PR を開く
+    # （Renovate を待たずに反映するため。Renovate も同じ更新の PR を開くことがあるが、こちらをマージすれば Renovate が閉じる）。
+    # リポジトリの設定で、Actions が PR を作ることを許可しておく（Settings → Actions → General → Workflow permissions）。
+    # GITHUB_TOKEN で開いた PR の CI は、PR の画面で承認すると動く
+    needs: release
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: write # ブランチを作り、tools.conf を更新する
+      pull-requests: write # PR を開く
+    steps:
+      - name: open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          repo="${GITHUB_REPOSITORY}"
+          if [[ "${TARGET}" == tmux-viewer ]]; then dir="tools/${TARGET}"; else dir="envs/debian-pc/${TARGET}"; fi
+          # 今回のリリース（対象のタグのうち最新のもの）と、添付ファイルの SHA256
+          release="$(gh api "repos/${repo}/releases?per_page=30" \
+            --jq "[.[] | select(.tag_name | startswith(\"${dir}/v\"))][0]")"
+          tag="$(jq -r .tag_name <<< "${release}")"
+          version="${tag##*/}"
+          sha256="$(jq -r --arg n "agent-env-${TARGET}-linux-amd64.tar.gz" '.assets[] | select(.name == $n) | .digest' <<< "${release}")"
+          sha256="${sha256#sha256:}"
+          [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "${sha256}" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::リリースが見つかりません: ${tag}"; exit 1; }
+
+          # main の tools.conf の版と SHA256 を書き換える（変数名は対象の名前を大文字にし、- を _ にしたもの）
+          var="$(tr 'a-z-' 'A-Z_' <<< "${TARGET}")"
+          path=envs/debian-pc/tools.conf
+          base="$(gh api "repos/${repo}/git/ref/heads/main" --jq .object.sha)"
+          file="$(gh api "repos/${repo}/contents/${path}?ref=${base}")"
+          jq -r .content <<< "${file}" | base64 -d > tools.conf
+          sed -i -e "s/^${var}_VERSION=.*/${var}_VERSION=${version}/" -e "s/^${var}_SHA256=.*/${var}_SHA256=${sha256}/" tools.conf
+          grep -qx "${var}_VERSION=${version}" tools.conf && grep -qx "${var}_SHA256=${sha256}" tools.conf
+
+          branch="release/${TARGET}-${version}"
+          gh api "repos/${repo}/git/refs" -f ref="refs/heads/${branch}" -f sha="${base}" > /dev/null
+          gh api -X PUT "repos/${repo}/contents/${path}" -f branch="${branch}" -f sha="$(jq -r .sha <<< "${file}")" \
+            -f message="Update ${TARGET} to ${version}" -f content="$(base64 -w0 tools.conf)" > /dev/null
+          gh pr create --repo "${repo}" --base main --head "${branch}" --title "Update ${TARGET} to ${version}" \
+            --body "リリース [${tag}](${GITHUB_SERVER_URL}/${repo}/releases/tag/${tag}) を bootstrap.sh で入れるように、tools.conf の ${var}_VERSION と ${var}_SHA256 を上げます（release ワークフローが作成）。"
