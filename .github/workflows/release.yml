@@ -48,14 +48,13 @@ jobs:
     # リリースできたら、bootstrap.sh が入れる版（envs/debian-pc/tools.conf の <対象>_VERSION と <対象>_SHA256）を上げる PR を開く
     # （Renovate を待たずに反映するため。Renovate も同じ更新の PR を開くことがあるが、こちらをマージすれば Renovate が閉じる）。
     # リポジトリの設定で、Actions が PR を作ることを許可しておく（Settings → Actions → General → Workflow permissions）。
-    # GITHUB_TOKEN で開いた PR では CI が自動では動かないので、env/debian-pc を PR のブランチで起動する
+    # GITHUB_TOKEN で開いた PR の CI は、PR の画面で承認すると動く
     needs: release
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: write # ブランチを作り、tools.conf を更新する
       pull-requests: write # PR を開く
-      actions: write # CI（env/debian-pc）を起動する
     steps:
       - name: open a pull request
         env:
@@ -88,4 +87,3 @@ jobs:
             -f message="Update ${TARGET} to ${version}" -f content="$(base64 -w0 tools.conf)" > /dev/null
           gh pr create --repo "${repo}" --base main --head "${branch}" --title "Update ${TARGET} to ${version}" \
             --body "リリース [${tag}](${GITHUB_SERVER_URL}/${repo}/releases/tag/${tag}) を bootstrap.sh で入れるように、tools.conf の ${var}_VERSION と ${var}_SHA256 を上げます（release ワークフローが作成）。"
-          gh workflow run env-debian-pc.yml --repo "${repo}" --ref "${branch}"
