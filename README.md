@@ -164,7 +164,7 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
   - ゲートウェイの変更は、main にマージしてリリースしたあと、Renovate の `tools.conf` の更新 PR をマージすると PC に反映されます。bootstrap のテスト（CI）が使うのも、`tools.conf` のリリースです。
   - Go の更新（go.mod の `go` の版の Renovate の PR）には標準ライブラリのセキュリティ修正が含まれるので、マージしたらリリースし直してください。
 - ゲートウェイ、webfetch、tools/ のツールの CI（テストと golangci-lint）とリリースには、共通のワークフロー（[Siroshun09/gh-actions-workflows](https://github.com/Siroshun09/gh-actions-workflows)）を使います。Go は go.mod の `go` の版です（Renovate が更新します）。
-- リリースは、Actions の「release」ワークフローを手動で起動し、対象と上げる桁（major、minor、patch）を選びます（`.github/workflows/release.yml`）。
+- リリースは、Actions の「release」ワークフローを手動で起動し、対象と上げる桁（major、minor、patch）を選びます（`.github/workflows/release.yml`）。リリースできると、`envs/debian-pc/tools.conf` の版を上げる PR が開き、その PR のブランチで CI（env/debian-pc）が動きます。マージして `apply.sh` で反映するまで、実機には入りません。
   - 次の版は、同じ対象の最新のタグから決まります。タグは Go の慣習に合わせて `envs/debian-pc/gateway/v1.2.3`、`tools/tmux-viewer/v1.2.3` の形です。
   - 環境（Environments）の `release` で承認すると、タグとリリースを作り、linux/amd64 のバイナリを添付します。`release` が無いか、Required reviewers が設定されていなければ、ワークフローは止まります。
   - v2 以上に上げるときは、先に go.mod のモジュール名の末尾を `/v2` などにしておく必要があります（そうでなければワークフローが止まります）。

@@ -12,6 +12,8 @@ on:
     paths:
       - "envs/debian-pc/**"
       - ".github/workflows/env-debian-pc.yml"
+  # release ワークフローが開いた PR（GITHUB_TOKEN で開いた PR では pull_request で動かない）のブランチで起動する
+  workflow_dispatch:
 
 permissions:
   contents: read
