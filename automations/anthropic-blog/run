@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -110,6 +111,8 @@ def parse_summary(out: str) -> tuple[str, str, str]:
     if title and summary and detail:
         return title[1].strip(), summary[1].strip(), detail[1].strip()
     out = out.strip()
+    if not out:
+        raise RuntimeError("ローカル LLM の出力が空でした")
     return "", out[:200], out
 
 
@@ -121,8 +124,12 @@ def send(webhook: str, body: dict, thread_id: str = "") -> dict:
         data=json.dumps(body | {"allowed_mentions": {"parse": []}}).encode(),
         headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
     )
-    with urllib.request.urlopen(req, timeout=60) as res:
-        return json.load(res)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return json.load(res)
+    except urllib.error.HTTPError as e:
+        # Discord は断った理由を本文で返す（フォーラムでないチャンネルにスレッドを作ろうとした、など）
+        raise RuntimeError(f"Discord に送れませんでした: {e.code} {e.read().decode(errors='replace')}") from e
 
 
 def post(webhook: str, title: str, url: str, summary: tuple[str, str, str]) -> None:
@@ -159,6 +166,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # journald に、エラーと同じ順で出るようにする（パイプへの出力は、既定ではまとめて書かれる）
+    sys.stdout.reconfigure(line_buffering=True)
     try:
         main()
     except Exception as e:  # 失敗はサービスの失敗として、監視のアラートになる
