@@ -3,14 +3,15 @@
 
 記事は、anthropic.com の sitemap（/news/ と /research/）と、claude.com の記事の RSS から探す。
 送り先は Discord のフォーラムチャンネルの Webhook で、記事ごとに投稿（スレッド）を作る。最初のメッセージは埋め込みで、
-見出しを原題（記事へのリンク）、フィールドをタイトルの日本語訳と短い要約にし、スレッドに詳しい要約
+見出しを原題（記事へのリンク）、フィールドをタイトルの日本語訳、短い要約、ソフトウェア開発とエージェント利用での
+重要度（高・中・低。埋め込みの色も変える）にし、スレッドに詳しい要約
 （記事のセクションごとのまとめ）を続けて送る。
 送った記事の URL は STATE_DIRECTORY/seen.txt に記録する。初回は今ある記事を記録するだけで、何も送らない。
 
 環境変数:
   DISCORD_WEBHOOK_URL  送り先の Discord の Webhook（フォーラムチャンネルのもの。無ければ何もしない）
-  DISCORD_TAGS         記事の種類ごとに付けるフォーラムのタグの ID（例: anthropic-news=123 anthropic-research=456 claude-blog=789。
-                       種類は KINDS。同じ ID を複数の種類に書いてもよい。書いていない種類にはタグを付けない）
+  DISCORD_TAGS         記事の種類と重要度ごとに付けるフォーラムのタグの ID（例: anthropic-news=123 importance-high=456。
+                       名前は KINDS と IMPORTANCE の値。同じ ID を複数に書いてもよい。書いていないものにはタグを付けない）
   STATE_DIRECTORY      送った記事の記録を置くディレクトリ（systemd の StateDirectory=）
 """
 
@@ -24,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -38,6 +40,9 @@ KINDS = {
     "anthropic-research": "https://www.anthropic.com/research/",
     "claude-blog": "https://claude.com/",
 }
+# ソフトウェア開発とエージェント利用での重要度ごとの、タグの名前（DISCORD_TAGS）と埋め込みの色
+IMPORTANCE = {"高": "importance-high", "中": "importance-medium", "低": "importance-low"}
+COLORS = {"高": 0xE74C3C, "中": 0xF1C40F, "低": 0x95A5A6}
 SITEMAP_NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 USER_AGENT = "agent-env-automation (+https://github.com/Siroshun09/agent-env)"
 # 1 回に送る記事の数の上限（残りは次の実行で送る）と、ローカル LLM に渡す本文の文字数の上限
@@ -47,6 +52,11 @@ PROMPT = """次の記事を日本語で要約してください。記事の中�
 次の形式だけで出力してください。
 タイトル: （記事のタイトルの日本語訳）
 要約: （記事全体の要約を 1〜2 文で）
+重要度: （ソフトウェア開発と AI エージェントの利用にとっての重要度を、次の基準で「高」「中」「低」のどれか 1 文字で）
+  高: 開発やエージェントの使い方がすぐ変わる（新しいモデル、Claude Code・API・SDK などの新機能や仕様・料金の変更、エージェントを作って使うための実践的な知見）
+  中: 知っておくと役立つ（開発やエージェントの運用の考え方に影響する研究、事例、安全性の知見）
+  低: 開発やエージェントの利用には直接関係しない（企業・提携・政策・イベント・一般向けの発表など）
+重要度の理由: （その重要度にした理由を 1 文で）
 詳細:
 （記事の構成に沿って、セクションごとに「## 見出しの日本語訳」の行を置き、その内容を 2〜4 文の文章でまとめる。箇条書きは使わない）"""
 
@@ -102,8 +112,17 @@ class Page(HTMLParser):
         return "\n".join(line.strip() for line in "".join(self.parts).splitlines() if line.strip())
 
 
-def summarize(title: str, url: str, text: str) -> tuple[str, str, str]:
-    """ローカル LLM に要約させ、タイトルの日本語訳、短い要約、詳しい要約を返す"""
+@dataclass
+class Summary:
+    title_ja: str  # タイトルの日本語訳（無ければ空）
+    short: str  # 1〜2 文の要約
+    detail: str  # セクションごとのまとめ
+    importance: str = ""  # 高・中・低（無ければ空）
+    reason: str = ""  # 重要度の理由
+
+
+def summarize(title: str, url: str, text: str) -> Summary:
+    """ローカル LLM に要約させる"""
     article = f"タイトル: {title}\nURL: {url}\n\n{text[:MAX_CHARS]}"
     out = subprocess.run(["local-llm", PROMPT], input=article, capture_output=True, text=True, check=False)
     if out.returncode != 0:
@@ -111,18 +130,26 @@ def summarize(title: str, url: str, text: str) -> tuple[str, str, str]:
     return parse_summary(out.stdout)
 
 
-def parse_summary(out: str) -> tuple[str, str, str]:
-    """LLM の出力を、タイトルの日本語訳、短い要約、詳しい要約に分ける。
-    形式どおりでなければ、出力の全体を詳しい要約とし、短い要約はその先頭にする"""
+def parse_summary(out: str) -> Summary:
+    """LLM の出力を項目に分ける。重要度は、形式どおりでなければ付けない。
+    ほかの項目が形式どおりでなければ、出力の全体を詳しい要約とし、短い要約はその先頭にする"""
     title = re.search(r"^タイトル[:：]\s*(.+)$", out, re.M)
     summary = re.search(r"^要約[:：]\s*(.+)$", out, re.M)
     detail = re.search(r"^詳細[:：]\s*$(.+)", out, re.M | re.S)
+    importance = re.search(r"^重要度[:：]\s*「?([高中低])」?\s*$", out, re.M)
+    reason = re.search(r"^重要度の理由[:：]\s*(.+)$", out, re.M)
     if title and summary and detail:
-        return title[1].strip(), summary[1].strip(), detail[1].strip()
+        return Summary(
+            title[1].strip(),
+            summary[1].strip(),
+            detail[1].strip(),
+            importance[1] if importance else "",
+            reason[1].strip() if importance and reason else "",
+        )
     out = out.strip()
     if not out:
         raise RuntimeError("ローカル LLM の出力が空でした")
-    return "", out[:200], out
+    return Summary("", out[:200], out)
 
 
 def send(webhook: str, body: dict, thread_id: str = "") -> dict:
@@ -142,13 +169,14 @@ def send(webhook: str, body: dict, thread_id: str = "") -> dict:
 
 
 def parse_tags(value: str) -> dict[str, str]:
-    """DISCORD_TAGS（「種類=タグの ID」を空白かカンマで区切ったもの）を読む。書き間違いは失敗にする"""
+    """DISCORD_TAGS（「名前=タグの ID」を空白かカンマで区切ったもの）を読む。書き間違いは失敗にする"""
+    names = [*KINDS, *IMPORTANCE.values()]
     tags = {}
     for item in value.replace(",", " ").split():
-        kind, _, tag_id = item.partition("=")
-        if kind not in KINDS or not tag_id.isdigit():
-            raise ValueError(f"DISCORD_TAGS の書き方が違います: {item}（種類は {', '.join(KINDS)}、ID は数字）")
-        tags[kind] = tag_id
+        name, _, tag_id = item.partition("=")
+        if name not in names or not tag_id.isdigit():
+            raise ValueError(f"DISCORD_TAGS の書き方が違います: {item}（名前は {', '.join(names)}、ID は数字）")
+        tags[name] = tag_id
     return tags
 
 
@@ -156,13 +184,18 @@ def kind_of(url: str) -> str:
     return next(kind for kind, prefix in KINDS.items() if url.startswith(prefix))
 
 
-def post(webhook: str, title: str, url: str, summary: tuple[str, str, str], tag_id: str = "") -> None:
-    """フォーラムに記事の投稿（スレッド）を作り、詳しい要約をスレッドに続けて送る"""
-    title_ja, short, detail = summary
-    fields = ([{"name": "タイトル（日本語訳）", "value": title_ja[:1024]}] if title_ja else []) + [{"name": "要約", "value": short[:1024]}]
-    thread = {"thread_name": title[:100], "embeds": [{"title": title[:256], "url": url, "fields": fields}]}
-    message = send(webhook, thread | ({"applied_tags": [tag_id]} if tag_id else {}))
-    for part in split_message(detail):
+def post(webhook: str, title: str, url: str, summary: Summary, tags: dict[str, str]) -> None:
+    """フォーラムに記事の投稿（スレッド）を作り、詳しい要約をスレッドに続けて送る。タグは、記事の種類と重要度のもの"""
+    fields = [{"name": "タイトル（日本語訳）", "value": summary.title_ja[:1024]}] if summary.title_ja else []
+    fields.append({"name": "要約", "value": summary.short[:1024]})
+    if summary.importance:
+        value = f"{summary.importance}：{summary.reason}" if summary.reason else summary.importance
+        fields.append({"name": "開発・エージェント利用での重要度", "value": value[:1024]})
+    embed = {"title": title[:256], "url": url, "fields": fields} | ({"color": COLORS[summary.importance]} if summary.importance else {})
+    names = [kind_of(url)] + ([IMPORTANCE[summary.importance]] if summary.importance else [])
+    applied = list(dict.fromkeys(tags[n] for n in names if n in tags))
+    message = send(webhook, {"thread_name": title[:100], "embeds": [embed]} | ({"applied_tags": applied} if applied else {}))
+    for part in split_message(summary.detail):
         send(webhook, {"content": part}, thread_id=message["channel_id"])
 
 
@@ -197,7 +230,7 @@ def main() -> None:
         page = Page()
         page.feed(get(url))
         title = page.title or url
-        post(webhook, title, url, summarize(title, url, page.text()), tags.get(kind_of(url), ""))
+        post(webhook, title, url, summarize(title, url, page.text()), tags)
         # 送るたびに記録する（途中で失敗しても、送ったものを次の実行で送り直さない）
         with seen_file.open("a") as f:
             f.write(f"{url}\n")

@@ -57,20 +57,24 @@ jq -se --arg url "${newest}" --arg tag "${tag}" '
   and all(.[]; .allowed_mentions.parse == [])' /tmp/automation-discord.jsonl > /dev/null
 test "$(tail -n 1 /tmp/automation-state/seen.txt)" = "${newest}"
 # LLM の出力を、タイトルの日本語訳、短い要約、詳しい要約に分けること。詳しい要約は、なるべくセクションの前で 2000 字以内に分けること。
-# タグの指定（DISCORD_TAGS）の書き間違いは失敗にすること
+# 重要度は、形式どおりのときだけ付けること。タグの指定（DISCORD_TAGS）の書き間違いは失敗にすること
 python3 -I - /src/automations/anthropic-blog/run <<'PY'
 import importlib.machinery, sys, types
 sys.dont_write_bytecode = True
 loader = importlib.machinery.SourceFileLoader("run", sys.argv[1])
 run = types.ModuleType("run")
 loader.exec_module(run)
-assert run.parse_summary("タイトル: 訳\n要約: 短い要約。\n詳細:\n- 点 1\n- 点 2\n") == ("訳", "短い要約。", "- 点 1\n- 点 2")
-assert run.parse_summary("形式外の出力") == ("", "形式外の出力", "形式外の出力")
+out = "タイトル: 訳\n要約: 短い要約。\n重要度: 高\n重要度の理由: 理由。\n詳細:\n## 背景\n文。\n"
+assert run.parse_summary(out) == run.Summary("訳", "短い要約。", "## 背景\n文。", "高", "理由。")
+# 重要度が形式どおりでなければ、重要度だけを付けない
+assert run.parse_summary(out.replace("重要度: 高", "重要度: とても高い")) == run.Summary("訳", "短い要約。", "## 背景\n文。")
+assert run.parse_summary("形式外の出力") == run.Summary("", "形式外の出力", "形式外の出力")
 assert run.split_message("## A\naa\n## B\nbb", limit=10) == ["## A\naa", "## B\nbb"]
 assert run.split_message("## A\na\n## B\nb", limit=20) == ["## A\na\n## B\nb"]
 assert run.split_message("x" * 25, limit=10) == ["x" * 10, "x" * 10, "x" * 5]
 assert run.parse_tags("") == {}
-for bad in ["news=1", "anthropic-news=abc", "anthropic-news"]:
+assert run.parse_tags("claude-blog=1 importance-high=2") == {"claude-blog": "1", "importance-high": "2"}
+for bad in ["news=1", "anthropic-news=abc", "anthropic-news", "importance-urgent=1"]:
     try:
         run.parse_tags(bad)
         raise AssertionError(bad)
