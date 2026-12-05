@@ -2,6 +2,8 @@
 # アラートの仕組みを、ログ・指標から Discord（の代わりの fake-discord.py）への通知まで通して確認する（サービスは monitoring-up が起動している）。
 # bootstrap 済みの Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 set -euo pipefail
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/lib-services.sh"
 
 # notified <タイトル> <説明に含むべき文字列>: その通知が届くまで最大 90 秒待つ。
 # 届かなければ、届いた通知とログを表示して失敗する
@@ -17,6 +19,7 @@ notified() {
   echo "通知が届きません: $1 / $2" >&2
   cat /tmp/mon/discord.jsonl >&2 || true
   tail -n 20 /tmp/mon/agent-env-vmalert-*.log /tmp/mon/agent-env-alertmanager.service.log >&2
+  scrape_status 842
   return 1
 }
 

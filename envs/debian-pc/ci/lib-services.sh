@@ -9,15 +9,20 @@ mon_units=(agent-env-victoriametrics.service agent-env-victorialogs.service agen
 
 # mon_init: 起動に必要なファイルを /tmp/mon に用意する（%S と %d の置き換え先と、VictoriaMetrics・vmalert・Alertmanager の設定）。
 # VictoriaMetrics の設定は、取得の間隔だけを 30 秒から 2 秒に短くしたものを使う（最初の取得までの待ちを短くするため）。
-# Alertmanager は、Discord の代わりに偽の Webhook（fake-discord.py、127.0.0.1:18090）に送る
+# Alertmanager は、通知をまとめるための待ちを短くし、Discord の代わりに偽の Webhook（fake-discord.py、127.0.0.1:18090）に送る
 mon_init() {
   mkdir -p /tmp/mon/state /tmp/mon/cred
   cp /etc/agent-env/monitoring-admin.key /tmp/mon/cred/admin-key
   sed 's/^  scrape_interval: 30s$/  scrape_interval: 2s/' /etc/agent-env/monitoring/scrape.yml > /tmp/mon/scrape.yml
   grep -qx '  scrape_interval: 2s' /tmp/mon/scrape.yml
   echo http://127.0.0.1:18090/webhook > /tmp/mon/cred/discord-webhook
-  sed 's|/run/credentials/agent-env-alertmanager.service/|/tmp/mon/cred/|' /etc/agent-env/monitoring/alertmanager.yml > /tmp/mon/alertmanager.yml
+  # 通知をまとめるための待ち（最初の通知までの 10 秒と、続きや解消の通知までの 1 分）も短くする
+  sed -e 's|/run/credentials/agent-env-alertmanager.service/|/tmp/mon/cred/|' \
+    -e 's/^  group_wait: 10s$/  group_wait: 1s/' -e 's/^  group_interval: 1m$/  group_interval: 2s/' \
+    /etc/agent-env/monitoring/alertmanager.yml > /tmp/mon/alertmanager.yml
   grep -q '/tmp/mon/cred/discord-webhook' /tmp/mon/alertmanager.yml
+  grep -qx '  group_wait: 1s' /tmp/mon/alertmanager.yml
+  grep -qx '  group_interval: 2s' /tmp/mon/alertmanager.yml
   # システムのログが届かないアラート（SystemLogsStalled）は、5 分待たずに起きるようにする
   sed 's/^        for: 5m$/        for: 0s/' /etc/agent-env/monitoring/alerts-logs.yml > /tmp/mon/alerts-logs.yml
   grep -qx '        for: 0s' /tmp/mon/alerts-logs.yml
@@ -59,11 +64,16 @@ vm_query() { local r; r="$(curl -s http://127.0.0.1:8428/api/v1/query --data-url
 # vl_query <問い合わせ> <含むべき文字列>: VictoriaLogs への問い合わせの結果に、文字列が含まれること
 vl_query() { local r; r="$(curl -s http://127.0.0.1:9428/select/logsql/query --data-urlencode "query=$1")"; grep -qF -- "$2" <<< "${r}"; }
 
+# scrape_status <ポート>: VictoriaMetrics の取得対象ごとの状態と直近のエラーを表示する（失敗したときの手がかり）
+scrape_status() {
+  curl -s "http://127.0.0.1:$1/api/v1/targets" | jq -c '.data.activeTargets[] | {job: .labels.job, health, lastError}' >&2 || true
+}
+
 # wait_query <vm_query|vl_query> <問い合わせ> <含むべき文字列> [最大の秒数]: 結果に含まれるまで待ち、含まれなければ失敗する
 wait_query() {
   local fn="$1" q="$2" want="$3" n="${4:-60}"
   for _ in $(seq "${n}"); do "${fn}" "${q}" "${want}" && return 0; sleep 1; done
-  "${fn}" "${q}" "${want}"
+  "${fn}" "${q}" "${want}" || { echo "結果に含まれません: ${q} / ${want}" >&2; scrape_status 8428; return 1; }
 }
 
 # start_fake_llm: 偽の llama-server（fake-llm.py）を 127.0.0.1:8080 で起動し、応答するまで待つ。止めるときは stop_fake_llm
