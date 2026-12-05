@@ -35,6 +35,7 @@ envs/debian-pc/                Debian 13 の実 PC
   bootstrap.sh                 PC をセットアップする（冪等）
   apply.sh                     main の変更を、確認・承認したうえで PC に反映する
   packages.txt                 インストールするパッケージ
+  automations.conf             定期実行する処理（automations/）の一覧と時刻
   tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイ、webfetch、tmux-viewer など）とローカル LLM のモデルのバージョンとハッシュ
   gateway/                     Mac のブラウザから PC 内の画面を開くための入口（Go）と、一覧・監視の概要のページ
   webfetch/                    ローカル LLM のチャットから Web のページを読むツール（MCP サーバー。Go）
@@ -42,6 +43,8 @@ envs/debian-pc/                Debian 13 の実 PC
   system/                      systemd ユニット、apt の設定とリポジトリ、エージェントのツールの管理者用の設定、GitHub のトークンの使い分けと git のフック
 tools/                         環境に依存しないツール（Go。環境の bootstrap がリリースのバイナリを置く）
   tmux-viewer/                 tmux のペインの内容を、読むだけのテキストのページとして返す（スマホで選んでコピーするため）
+automations/                   agent ユーザーで定期実行する処理（<名前>/run。環境の automations.conf で登録する）
+  anthropic-blog/              Anthropic と Claude のブログの新しい記事を、ローカル LLM で日本語に要約して Discord のフォーラムに送る
 .github/workflows/             CI（静的検査、ISO のビルド、bootstrap と apply.sh のテスト、Go のツールのテスト、Debian の未修正の CVE）
 ```
 
@@ -203,6 +206,48 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
   - 文章の処理には `local-llm` コマンドを使うよう指示しています。この指示は毎回のリクエストに含まれるので短くしています。画像、埋め込み、入力の上限などの詳細（`agents/local-llm.md`、PC では `/etc/agent-env/local-llm.md`）は、必要なときにエージェントが読みます。
 - モデルを追加・削除するときは、`tools.conf` の `LLAMA_FILES`、`system/llama-models.ini` を書き換えます。`tools.conf` から消したファイルは、次の bootstrap で消えます。モデルは / （128GB）に置くので、合計サイズに注意してください。
 - llama.cpp は毎日リリースされるので、Renovate の更新 PR は週 1 回です。バージョンと SHA256（GitHub がリリースの添付ファイルごとに公開している値）を一緒に更新します。
+
+## 定期実行
+`automations/<名前>/run` のうち、`envs/debian-pc/automations.conf` に登録したものを、bootstrap が `agent` ユーザーで定期実行するタイマーにします。
+
+- タイマーは `agent-env-automation-<名前>.timer`、実行するユニットは `agent-env-automation@<名前>.service` です。
+- 処理もユニットも root の持ち物なので、エージェントには書き換えられません。`agent` として動くので、LAN と tailnet に接続できない制限もそのまま効きます。
+- PC が止まっていた間の実行は、起動後に 1 回だけ行います。前回の実行が終わっていなければ、次の実行は始まりません。
+- 失敗すると、[アラート](#アラート)の「サービスが失敗しました」が届きます。
+
+確認と手動での実行には、次のコマンドを使います。
+```bash
+systemctl list-timers 'agent-env-automation-*'
+```
+```bash
+journalctl -u agent-env-automation@anthropic-blog
+```
+```bash
+sudo systemctl start agent-env-automation@anthropic-blog
+```
+
+処理が使う秘密（Webhook の URL など）は、PC の `/etc/agent-env/automations/<名前>.env` に `名前=値` の形で置きます。root だけが読めるファイルですが、実行中は処理の環境変数になるので、同じ `agent` ユーザーのほかのプロセス（エージェント）からは読めます。漏れても困らない、処理ごとの専用のもの（アラートとは別の Webhook など）を使ってください。
+
+### anthropic-blog
+Anthropic と Claude のブログの新しい記事を探し、本文をローカル LLM（`local-llm`）で日本語に要約して、Discord のフォーラムチャンネルに送ります（毎時）。
+
+- 記事ごとにフォーラムの投稿（スレッド）を作ります。最初のメッセージは埋め込みで、見出しは原題（記事へのリンク）、フィールドはタイトルの日本語訳と短い要約（1〜2 文）です。スレッドには詳しい要約（箇条書き）を続けて送ります。
+- Webhook だけでスレッドを作れるのはフォーラムチャンネルだけなので、送り先はフォーラムチャンネルにします（テキストチャンネルでは Bot が必要になります）。
+- ローカル LLM の出力が決めた形式でなかったときは、タイトルの日本語訳を省き、出力の全体を要約として送ります。
+
+- 記事は、anthropic.com の sitemap（`/news/` と `/research/`）と、claude.com の記事の RSS から探します。anthropic.com の Engineering の記事は sitemap に無く、ページの中の JSON からしか取れないので、対象にしていません。
+- 送った記事は `/var/lib/agent-env-automations/anthropic-blog/seen.txt` に記録します。初回は今ある記事を記録するだけで、何も送りません。1 回に送るのは 5 件までで、残りは次の実行で送ります。
+- 送り先が無ければ何もしません。Discord でフォーラムチャンネルを作り、その設定（連携サービス → ウェブフック）で Webhook を作り、PC で次を実行して `DISCORD_WEBHOOK_URL=<Webhook の URL>` を貼り付け、Enter の後に Ctrl-D を押します。
+  ```bash
+  sudo sh -c 'umask 077 && cat > /etc/agent-env/automations/anthropic-blog.env'
+  ```
+  ```bash
+  sudo systemctl start agent-env-automation@anthropic-blog
+  ```
+  最初の実行は記録だけです。送られることを確かめるには、記録の最後の 1 件（いちばん新しい記事）を消してからもう一度実行します。
+  ```bash
+  sudo sed -i '$d' /var/lib/agent-env-automations/anthropic-blog/seen.txt
+  ```
 
 ## 監視
 マシン、GPU、ローカル LLM、エージェント（Claude Code と Codex）の状態を、PC の中だけで記録します（`envs/debian-pc/system/monitoring/`）。どのサービスも PC 内（127.0.0.1）だけで待ち受け、外部とは通信しません（systemd の `IPAddressDeny` で禁止しています）。例外は、[アラート](#アラート)を Discord に送る Alertmanager だけです。

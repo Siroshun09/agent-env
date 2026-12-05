@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ローカル LLM に依頼するコマンド（local-llm）と、Codex・Claude Code のテレメトリが監視に届くことを確認する（サービスは monitoring-up が起動している）（llama-server は偽物に差し替える）。
+# ローカル LLM に依頼するコマンド（local-llm）と、それを使う定期実行の処理、Codex・Claude Code のテレメトリが監視に届くことを確認する（サービスは monitoring-up が起動している）（llama-server は偽物に差し替える）。
 # Debian 13 コンテナ内で root として実行する（container.sh check <名前> から呼ばれる）。
 # terminal.env は bootstrap が作るので、shellcheck からは見えない
 # shellcheck disable=SC1091
@@ -20,4 +20,40 @@ wait_query vm_query 'codex_api_request_total' '"model":"qwen4-35b-a3b"' 30
 # Claude Code: ログインしていないので API は呼べないが、起動時のイベントが届くこと
 su - agent -c 'cd ~/work && timeout 60 claude -p hello < /dev/null' > /tmp/claude.out 2>&1 || true
 wait_query vl_query 'service.name:claude-code' '"service.name":"claude-code"' 30 || { cat /tmp/claude.out; exit 1; }
+# 定期実行（automations/anthropic-blog）: ユニットの ExecStart を agent ユーザーで実行する（送り先は偽の Discord、記事は実際のサイト）。
+# 送り先が無ければ何もしない。初回は今ある記事を記録するだけで送らない。記録に無い記事があれば、要約して送る
+(python3 "$(dirname "${BASH_SOURCE[0]}")/fake-discord.py" 18091 /tmp/automation-discord.jsonl &)
+install -d -o agent /tmp/automation-state
+run_automation() {
+  local cmd
+  cmd="$(sed -n 's/^ExecStart=//p' /etc/systemd/system/agent-env-automation@.service)"
+  (cd /home/agent/work && runuser -u agent -- env STATE_DIRECTORY=/tmp/automation-state "$@" "${cmd//%i/anthropic-blog}")
+}
+run_automation | grep -q "何もしません"
+test ! -e /tmp/automation-state/seen.txt
+run_automation DISCORD_WEBHOOK_URL=http://127.0.0.1:18091/webhook
+test "$(grep -c '^https://www.anthropic.com/news/' /tmp/automation-state/seen.txt)" -gt 10
+test "$(grep -c '^https://claude.com/resources/articles/' /tmp/automation-state/seen.txt)" -gt 10
+test ! -e /tmp/automation-discord.jsonl
+newest="$(tail -n 1 /tmp/automation-state/seen.txt)"
+sed -i '$d' /tmp/automation-state/seen.txt
+run_automation DISCORD_WEBHOOK_URL=http://127.0.0.1:18091/webhook
+# フォーラムに投稿（スレッド）を作り、そのスレッドに詳しい要約を送る。偽の LLM の出力は形式どおりでないので、全体を要約とする
+test "$(wc -l < /tmp/automation-discord.jsonl)" = 2
+jq -se --arg url "${newest}" '
+  (.[0] | .thread_name != "" and .embeds[0].url == $url and .embeds[0].fields[0].name == "要約"
+    and (.embeds[0].fields[0].value | startswith("FAKE-ANSWER ")) and ._query == {wait: "true"})
+  and (.[1] | (.content | startswith("FAKE-ANSWER ")) and ._query == {wait: "true", thread_id: "thread-1"})
+  and all(.[]; .allowed_mentions.parse == [])' /tmp/automation-discord.jsonl > /dev/null
+test "$(tail -n 1 /tmp/automation-state/seen.txt)" = "${newest}"
+# LLM の出力を、タイトルの日本語訳、短い要約、詳しい要約に分けること
+python3 -I - /src/automations/anthropic-blog/run <<'PY'
+import importlib.machinery, sys, types
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("run", sys.argv[1])
+run = types.ModuleType("run")
+loader.exec_module(run)
+assert run.parse_summary("タイトル: 訳\n要約: 短い要約。\n詳細:\n- 点 1\n- 点 2\n") == ("訳", "短い要約。", "- 点 1\n- 点 2")
+assert run.parse_summary("形式外の出力") == ("", "形式外の出力", "形式外の出力")
+PY
 stop_fake_llm

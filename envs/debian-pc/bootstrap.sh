@@ -438,6 +438,39 @@ if [[ -d /run/systemd/system ]]; then
   fi
 fi
 
+log "定期実行（automations.conf。リポジトリの automations/<名前>/run を agent ユーザーで実行する）"
+# shellcheck disable=SC1091 # 変数を定義するだけのファイル
+source "${ENV_DIR}/automations.conf"
+repo_dir="$(cd "${ENV_DIR}/../.." && pwd)"
+sed "s|@REPO_DIR@|${repo_dir}|" "${ENV_DIR}/system/automation/agent-env-automation@.service" \
+  > /etc/systemd/system/agent-env-automation@.service
+install -d -m 0700 /etc/agent-env/automations
+automation_timers=()
+for entry in "${AUTOMATIONS[@]}"; do
+  read -r name calendar <<< "${entry}"
+  [[ "${name}" =~ ^[a-z0-9-]+$ && -x "${repo_dir}/automations/${name}/run" ]] || {
+    echo "定期実行する処理がありません: automations/${name}/run" >&2
+    exit 1
+  }
+  systemd-analyze calendar "${calendar}" > /dev/null
+  timer="agent-env-automation-${name}.timer"
+  printf '[Unit]\nDescription=Automation %s (agent)\n\n[Timer]\nOnCalendar=%s\nPersistent=true\nRandomizedDelaySec=5min\nUnit=agent-env-automation@%s.service\n\n[Install]\nWantedBy=timers.target\n' \
+    "${name}" "${calendar}" "${name}" > "/etc/systemd/system/${timer}"
+  systemctl enable --quiet "${timer}"
+  automation_timers+=("${timer}")
+done
+# 一覧から消したものは、止めて消す
+for f in /etc/systemd/system/agent-env-automation-*.timer; do
+  [[ -e "${f}" && " ${automation_timers[*]} " != *" ${f##*/} "* ]] || continue
+  if [[ -d /run/systemd/system ]]; then systemctl stop "${f##*/}"; fi
+  systemctl disable --quiet "${f##*/}"
+  rm "${f}"
+done
+if [[ -d /run/systemd/system ]]; then
+  systemctl daemon-reload
+  if [[ ${#automation_timers[@]} -gt 0 ]]; then systemctl start --no-block "${automation_timers[@]}"; fi
+fi
+
 log "Tailscale（外出先からの接続。ログインと接続は管理者が手動で行う）"
 # 診断ログの送信を止める。設定が変わったら tailscaled を再起動する（接続・切断の状態は保たれる）
 dropin=/etc/systemd/system/tailscaled.service.d/agent-env.conf

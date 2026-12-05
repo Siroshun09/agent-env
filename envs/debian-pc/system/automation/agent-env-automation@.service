@@ -1,0 +1,24 @@
+# 定期実行する処理（リポジトリの automations/<名前>/run）を、agent ユーザーで実行する（%i が名前）。
+# bootstrap.sh が、envs/debian-pc/automations.conf の一覧からタイマー（agent-env-automation-<名前>.timer）を作り、
+# @REPO_DIR@ をリポジトリの場所に置き換えて配置する。処理もユニットも root の持ち物なので、agent には書き換えられない。
+# 処理が使う秘密（Webhook の URL など）は /etc/agent-env/automations/<名前>.env に置く（root だけが読める。
+# 実行中は処理の環境変数になるので、同じ agent ユーザーのほかのプロセスからは読める）。
+# 失敗すると、監視のアラート（サービスが失敗しました）になる。
+# 状況確認: systemctl list-timers 'agent-env-automation-*'、journalctl -u agent-env-automation@<名前>
+[Unit]
+Description=Automation %i (agent)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=agent
+WorkingDirectory=/home/agent/work
+Environment=PATH=/home/agent/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-/etc/agent-env/automations/%i.env
+# 処理が前回までの状態を置く場所（/var/lib/agent-env-automations/<名前>。環境変数 STATE_DIRECTORY）
+StateDirectory=agent-env-automations/%i
+ExecStart=@REPO_DIR@/automations/%i/run
+TimeoutStartSec=1h
+NoNewPrivileges=yes
+Nice=10
