@@ -16,7 +16,7 @@ test "$(su - agent -c 'local-llm -a secret-prompt < /dev/null')" = FAKE-ANSWER
 wait_query vl_query '_msg:codex.user_prompt' '"prompt"' 30
 vl_query '_msg:codex.user_prompt' '"prompt":"[REDACTED]"'
 if vl_query '*' secret-prompt; then exit 1; fi
-wait_query vm_query 'codex_api_request_total' '"model":"qwen3.6-35b-a3b"' 30
+wait_query vm_query 'codex_api_request_total' '"model":"qwen4-35b-a3b"' 30
 # Claude Code: ログインしていないので API は呼べないが、起動時のイベントが届くこと
 su - agent -c 'cd ~/work && timeout 60 claude -p hello < /dev/null' > /tmp/claude.out 2>&1 || true
 wait_query vl_query 'service.name:claude-code' '"service.name":"claude-code"' 30 || { cat /tmp/claude.out; exit 1; }

@@ -4,14 +4,14 @@ llama.cpp's llama-server runs at `http://127.0.0.1:8080/v1` (OpenAI-compatible, 
 
 | Model name (`"model"`) | Use |
 |---|---|
-| `qwen3.6-35b-a3b` | Text generation and image understanding. Context: 65536 tokens |
+| `qwen4-35b-a3b` | Text generation and image understanding. Context: 65536 tokens |
 
 - It is less capable than you and can make mistakes. Check the source before relying on its output for important decisions.
 - A model is loaded on its first call, which can take tens of seconds or more. Generation is not fast either, so send requests one at a time instead of many in parallel.
 
 ## Text and images: the `local-llm` command
 
-`local-llm "<instruction>"` asks `qwen3.6-35b-a3b` and prints only the answer. Standard input is attached after the instruction, and `-i <file>` attaches an image (repeatable). It calls the API directly: the local LLM gets no tools and cannot run commands.
+`local-llm "<instruction>"` asks `qwen4-35b-a3b` and prints only the answer. Standard input is attached after the instruction, and `-i <file>` attaches an image (repeatable). It calls the API directly: the local LLM gets no tools and cannot run commands.
 
 ```bash
 local-llm "List the error types in this log with their counts." < app.log
