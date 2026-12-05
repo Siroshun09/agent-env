@@ -37,18 +37,27 @@ test "$(grep -c '^https://claude.com/resources/articles/' /tmp/automation-state/
 test ! -e /tmp/automation-discord.jsonl
 newest="$(tail -n 1 /tmp/automation-state/seen.txt)"
 sed -i '$d' /tmp/automation-state/seen.txt
-run_automation DISCORD_WEBHOOK_URL=http://127.0.0.1:18091/webhook
+run_automation DISCORD_WEBHOOK_URL=http://127.0.0.1:18091/webhook \
+  DISCORD_TAGS='anthropic-news=101,anthropic-research=102 claude-blog=103'
 # フォーラムに投稿（スレッド）を作り、そのスレッドに詳しい要約を送る。偽の LLM の出力は形式どおりでないので、全体を要約とする。
 # 偽の LLM は記事の本文をそのまま返すので、詳しい要約は 1 通の上限（2000 字）を超え、複数のメッセージに分かれる
-jq -se --arg url "${newest}" '
+# 記事の種類のタグ（DISCORD_TAGS）が付く
+case "${newest}" in
+  https://www.anthropic.com/news/*) tag=101 ;;
+  https://www.anthropic.com/research/*) tag=102 ;;
+  *) tag=103 ;;
+esac
+jq -se --arg url "${newest}" --arg tag "${tag}" '
   length > 2
   and (.[0] | .thread_name != "" and .embeds[0].url == $url and .embeds[0].fields[0].name == "要約"
-    and (.embeds[0].fields[0].value | startswith("FAKE-ANSWER ")) and ._query == {wait: "true"})
+    and (.embeds[0].fields[0].value | startswith("FAKE-ANSWER ")) and ._query == {wait: "true"}
+    and .applied_tags == [$tag])
   and (.[1].content | startswith("FAKE-ANSWER "))
   and all(.[1:][]; ._query == {wait: "true", thread_id: "thread-1"} and (.content | length) <= 2000)
   and all(.[]; .allowed_mentions.parse == [])' /tmp/automation-discord.jsonl > /dev/null
 test "$(tail -n 1 /tmp/automation-state/seen.txt)" = "${newest}"
-# LLM の出力を、タイトルの日本語訳、短い要約、詳しい要約に分けること。詳しい要約は、なるべくセクションの前で 2000 字以内に分けること
+# LLM の出力を、タイトルの日本語訳、短い要約、詳しい要約に分けること。詳しい要約は、なるべくセクションの前で 2000 字以内に分けること。
+# タグの指定（DISCORD_TAGS）の書き間違いは失敗にすること
 python3 -I - /src/automations/anthropic-blog/run <<'PY'
 import importlib.machinery, sys, types
 sys.dont_write_bytecode = True
@@ -60,5 +69,13 @@ assert run.parse_summary("形式外の出力") == ("", "形式外の出力", "�
 assert run.split_message("## A\naa\n## B\nbb", limit=10) == ["## A\naa", "## B\nbb"]
 assert run.split_message("## A\na\n## B\nb", limit=20) == ["## A\na\n## B\nb"]
 assert run.split_message("x" * 25, limit=10) == ["x" * 10, "x" * 10, "x" * 5]
+assert run.parse_tags("") == {}
+for bad in ["news=1", "anthropic-news=abc", "anthropic-news"]:
+    try:
+        run.parse_tags(bad)
+        raise AssertionError(bad)
+    except ValueError:
+        pass
+assert run.kind_of("https://claude.com/resources/articles/x") == "claude-blog"
 PY
 stop_fake_llm

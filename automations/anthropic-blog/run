@@ -9,6 +9,8 @@
 
 環境変数:
   DISCORD_WEBHOOK_URL  送り先の Discord の Webhook（フォーラムチャンネルのもの。無ければ何もしない）
+  DISCORD_TAGS         記事の種類ごとに付けるフォーラムのタグの ID（例: anthropic-news=123 anthropic-research=456 claude-blog=789。
+                       種類は KINDS。同じ ID を複数の種類に書いてもよい。書いていない種類にはタグを付けない）
   STATE_DIRECTORY      送った記事の記録を置くディレクトリ（systemd の StateDirectory=）
 """
 
@@ -30,6 +32,12 @@ ANTHROPIC_SITEMAP = "https://www.anthropic.com/sitemap.xml"
 CLAUDE_RSS = "https://claude.com/resources/articles/rss.xml"
 # anthropic.com の記事のページ（研究チームの紹介 /research/team/ などの下の階層は含まない）
 ANTHROPIC_ARTICLE = re.compile(r"https://www\.anthropic\.com/(news|research)/[^/]+")
+# 記事の種類（タグを付けるための区別）と、その記事の URL の始まり
+KINDS = {
+    "anthropic-news": "https://www.anthropic.com/news/",
+    "anthropic-research": "https://www.anthropic.com/research/",
+    "claude-blog": "https://claude.com/",
+}
 SITEMAP_NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 USER_AGENT = "agent-env-automation (+https://github.com/Siroshun09/agent-env)"
 # 1 回に送る記事の数の上限（残りは次の実行で送る）と、ローカル LLM に渡す本文の文字数の上限
@@ -133,11 +141,27 @@ def send(webhook: str, body: dict, thread_id: str = "") -> dict:
         raise RuntimeError(f"Discord に送れませんでした: {e.code} {e.read().decode(errors='replace')}") from e
 
 
-def post(webhook: str, title: str, url: str, summary: tuple[str, str, str]) -> None:
+def parse_tags(value: str) -> dict[str, str]:
+    """DISCORD_TAGS（「種類=タグの ID」を空白かカンマで区切ったもの）を読む。書き間違いは失敗にする"""
+    tags = {}
+    for item in value.replace(",", " ").split():
+        kind, _, tag_id = item.partition("=")
+        if kind not in KINDS or not tag_id.isdigit():
+            raise ValueError(f"DISCORD_TAGS の書き方が違います: {item}（種類は {', '.join(KINDS)}、ID は数字）")
+        tags[kind] = tag_id
+    return tags
+
+
+def kind_of(url: str) -> str:
+    return next(kind for kind, prefix in KINDS.items() if url.startswith(prefix))
+
+
+def post(webhook: str, title: str, url: str, summary: tuple[str, str, str], tag_id: str = "") -> None:
     """フォーラムに記事の投稿（スレッド）を作り、詳しい要約をスレッドに続けて送る"""
     title_ja, short, detail = summary
     fields = ([{"name": "タイトル（日本語訳）", "value": title_ja[:1024]}] if title_ja else []) + [{"name": "要約", "value": short[:1024]}]
-    message = send(webhook, {"thread_name": title[:100], "embeds": [{"title": title[:256], "url": url, "fields": fields}]})
+    thread = {"thread_name": title[:100], "embeds": [{"title": title[:256], "url": url, "fields": fields}]}
+    message = send(webhook, thread | ({"applied_tags": [tag_id]} if tag_id else {}))
     for part in split_message(detail):
         send(webhook, {"content": part}, thread_id=message["channel_id"])
 
@@ -159,6 +183,7 @@ def main() -> None:
     if not webhook:
         print("DISCORD_WEBHOOK_URL が無いので、何もしません")
         return
+    tags = parse_tags(os.environ.get("DISCORD_TAGS", ""))
     seen_file = Path(os.environ["STATE_DIRECTORY"]) / "seen.txt"
     urls = articles()
     if not seen_file.exists():
@@ -172,7 +197,7 @@ def main() -> None:
         page = Page()
         page.feed(get(url))
         title = page.title or url
-        post(webhook, title, url, summarize(title, url, page.text()))
+        post(webhook, title, url, summarize(title, url, page.text()), tags.get(kind_of(url), ""))
         # 送るたびに記録する（途中で失敗しても、送ったものを次の実行で送り直さない）
         with seen_file.open("a") as f:
             f.write(f"{url}\n")
