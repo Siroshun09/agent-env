@@ -33,7 +33,9 @@ su - agent -c 'java -version && go version && node --version && pnpm --version &
 command -v bwrap
 su - agent -c 'if local-llm hello < /dev/null 2> /tmp/local-llm.err; then exit 1; fi; grep -q "接続できません" /tmp/local-llm.err'
 
-# bootstrap はもう一度実行しても成功する
+# bootstrap はもう一度実行しても成功する。定期実行の一覧に無いタイマーは消す（最後に確かめる）
+cp /etc/systemd/system/agent-env-automation-anthropic-blog.timer /etc/systemd/system/agent-env-automation-removed.timer
+systemctl enable --quiet agent-env-automation-removed.timer
 /src/envs/debian-pc/bootstrap.sh > /tmp/bootstrap-3.log 2>&1 || { cat /tmp/bootstrap-3.log; exit 1; }
 # エージェントへの指示。詳細のファイルを指していること
 cmp /src/envs/debian-pc/system/agents/instructions.md /etc/claude-code/CLAUDE.md
@@ -96,3 +98,13 @@ kill "${llama_pid}"
 apt-get install -s -q --no-install-recommends cuda-cudart-13-5 libcublas-13-5 | grep -q "^Inst libcublas-13-5 "
 # root 以外が書き換えられるファイルが無いこと（llama.cpp の配布物は 777 のディレクトリを含む）
 test -z "$(find /opt/llama.cpp /etc/agent-env /etc/claude-code /etc/codex /usr/local/lib/agent-env /var/lib/agent-env -perm -o+w ! -type l)"
+# 定期実行: automations.conf の一覧のタイマーが有効で、ユニットが正しいこと
+test -L /etc/systemd/system/timers.target.wants/agent-env-automation-anthropic-blog.timer
+grep -qx 'Unit=agent-env-automation@anthropic-blog.service' /etc/systemd/system/agent-env-automation-anthropic-blog.timer
+grep -qx 'ExecStart=/src/automations/%i/run' /etc/systemd/system/agent-env-automation@.service
+out="$(cd /etc/systemd/system && systemd-analyze verify agent-env-automation-anthropic-blog.timer agent-env-automation@anthropic-blog.service 2>&1)"
+if [ -n "${out}" ]; then echo "${out}"; exit 1; fi
+test "$(stat -c '%a %U' /etc/agent-env/automations)" = "700 root"
+# 一覧に無いタイマー（bootstrap を再実行する前に置いたもの）は消えている
+test ! -e /etc/systemd/system/agent-env-automation-removed.timer
+test ! -e /etc/systemd/system/timers.target.wants/agent-env-automation-removed.timer
