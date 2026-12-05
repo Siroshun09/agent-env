@@ -3,7 +3,8 @@
 
 記事は、anthropic.com の sitemap（/news/ と /research/）と、claude.com の記事の RSS から探す。
 送り先は Discord のフォーラムチャンネルの Webhook で、記事ごとに投稿（スレッド）を作る。最初のメッセージは埋め込みで、
-見出しを原題（記事へのリンク）、フィールドをタイトルの日本語訳と短い要約にし、スレッドに詳しい要約を続けて送る。
+見出しを原題（記事へのリンク）、フィールドをタイトルの日本語訳と短い要約にし、スレッドに詳しい要約
+（記事のセクションごとのまとめ）を続けて送る。
 送った記事の URL は STATE_DIRECTORY/seen.txt に記録する。初回は今ある記事を記録するだけで、何も送らない。
 
 環境変数:
@@ -39,7 +40,7 @@ PROMPT = """次の記事を日本語で要約してください。記事の中�
 タイトル: （記事のタイトルの日本語訳）
 要約: （記事全体の要約を 1〜2 文で）
 詳細:
-- （記事の要点。3〜7 個の箇条書き）"""
+（記事の構成に沿って、セクションごとに「## 見出しの日本語訳」の行を置き、その内容を 2〜4 文の文章でまとめる。箇条書きは使わない）"""
 
 
 def get(url: str) -> str:
@@ -137,7 +138,20 @@ def post(webhook: str, title: str, url: str, summary: tuple[str, str, str]) -> N
     title_ja, short, detail = summary
     fields = ([{"name": "タイトル（日本語訳）", "value": title_ja[:1024]}] if title_ja else []) + [{"name": "要約", "value": short[:1024]}]
     message = send(webhook, {"thread_name": title[:100], "embeds": [{"title": title[:256], "url": url, "fields": fields}]})
-    send(webhook, {"content": detail[:2000]}, thread_id=message["channel_id"])
+    for part in split_message(detail):
+        send(webhook, {"content": part}, thread_id=message["channel_id"])
+
+
+def split_message(text: str, limit: int = 2000) -> list[str]:
+    """Discord の 1 通の上限（2000 字）に収まるように、なるべくセクション（## の行）の前で分ける"""
+    parts: list[str] = []
+    for section in re.split(r"\n(?=## )", text.strip()):
+        if parts and len(parts[-1]) + 1 + len(section) <= limit:
+            parts[-1] += "\n" + section
+        else:
+            # 1 つのセクションが上限を超えるときは、上限の文字数ごとに切る
+            parts += [section[i : i + limit] for i in range(0, len(section), limit)]
+    return parts
 
 
 def main() -> None:
