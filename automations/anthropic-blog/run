@@ -4,13 +4,13 @@
 記事は、anthropic.com の sitemap（/news/ と /research/）と、claude.com の記事の RSS から探す。
 送り先は Discord のフォーラムチャンネルの Webhook で、記事ごとに投稿（スレッド）を作る。最初のメッセージは埋め込みで、
 見出しを原題（記事へのリンク）、フィールドをタイトルの日本語訳、短い要約、ソフトウェア開発とエージェント利用での
-重要度（高・中・低。埋め込みの色も変える）にし、スレッドに詳しい要約
+重要度（必読・推奨・参考。埋め込みの色も変える）にし、スレッドに詳しい要約
 （記事のセクションごとのまとめ）を続けて送る。
 送った記事の URL は STATE_DIRECTORY/seen.txt に記録する。初回は今ある記事を記録するだけで、何も送らない。
 
 環境変数:
   DISCORD_WEBHOOK_URL  送り先の Discord の Webhook（フォーラムチャンネルのもの。無ければ何もしない）
-  DISCORD_TAGS         記事の種類と重要度ごとに付けるフォーラムのタグの ID（例: anthropic-news=123 importance-high=456。
+  DISCORD_TAGS         記事の種類と重要度ごとに付けるフォーラムのタグの ID（例: anthropic-news=123 must-read=456。
                        名前は KINDS と IMPORTANCE の値。同じ ID を複数に書いてもよい。書いていないものにはタグを付けない）
   STATE_DIRECTORY      送った記事の記録を置くディレクトリ（systemd の StateDirectory=）
 """
@@ -41,8 +41,8 @@ KINDS = {
     "claude-blog": "https://claude.com/",
 }
 # ソフトウェア開発とエージェント利用での重要度ごとの、タグの名前（DISCORD_TAGS）と埋め込みの色
-IMPORTANCE = {"高": "importance-high", "中": "importance-medium", "低": "importance-low"}
-COLORS = {"高": 0xE74C3C, "中": 0xF1C40F, "低": 0x95A5A6}
+IMPORTANCE = {"必読": "must-read", "推奨": "recommended", "参考": "reference"}
+COLORS = {"必読": 0xE74C3C, "推奨": 0xF1C40F, "参考": 0x95A5A6}
 SITEMAP_NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 USER_AGENT = "agent-env-automation (+https://github.com/Siroshun09/agent-env)"
 # 1 回に送る記事の数の上限（残りは次の実行で送る）と、ローカル LLM に渡す本文の文字数の上限
@@ -52,10 +52,10 @@ PROMPT = """次の記事を日本語で要約してください。記事の中�
 次の形式だけで出力してください。
 タイトル: （記事のタイトルの日本語訳）
 要約: （記事全体の要約を 1〜2 文で）
-重要度: （ソフトウェア開発と AI エージェントの利用にとっての重要度を、次の基準で「高」「中」「低」のどれか 1 文字で）
-  高: 開発やエージェントの使い方がすぐ変わる（新しいモデル、Claude Code・API・SDK などの新機能や仕様・料金の変更、エージェントを作って使うための実践的な知見）
-  中: 知っておくと役立つ（開発やエージェントの運用の考え方に影響する研究、事例、安全性の知見）
-  低: 開発やエージェントの利用には直接関係しない（企業・提携・政策・イベント・一般向けの発表など）
+重要度: （ソフトウェア開発と AI エージェントの利用にとっての重要度を、次の基準で「必読」「推奨」「参考」のどれかで）
+  必読: 開発やエージェントの使い方がすぐ変わる（新しいモデル、Claude Code・API・SDK などの新機能や仕様・料金の変更、エージェントを作って使うための実践的な知見）
+  推奨: 知っておくと役立つ（開発やエージェントの運用の考え方に影響する研究、事例、安全性の知見）
+  参考: 開発やエージェントの利用には直接関係しない（企業・提携・政策・イベント・一般向けの発表など）
 重要度の理由: （その重要度にした理由を 1 文で）
 詳細:
 （記事の構成に沿って、セクションごとに「## 見出しの日本語訳」の行を置き、その内容を 2〜4 文の文章でまとめる。箇条書きは使わない）"""
@@ -117,7 +117,7 @@ class Summary:
     title_ja: str  # タイトルの日本語訳（無ければ空）
     short: str  # 1〜2 文の要約
     detail: str  # セクションごとのまとめ
-    importance: str = ""  # 高・中・低（無ければ空）
+    importance: str = ""  # 必読・推奨・参考（無ければ空）
     reason: str = ""  # 重要度の理由
 
 
@@ -136,7 +136,7 @@ def parse_summary(out: str) -> Summary:
     title = re.search(r"^タイトル[:：]\s*(.+)$", out, re.M)
     summary = re.search(r"^要約[:：]\s*(.+)$", out, re.M)
     detail = re.search(r"^詳細[:：]\s*$(.+)", out, re.M | re.S)
-    importance = re.search(r"^重要度[:：]\s*「?([高中低])」?\s*$", out, re.M)
+    importance = re.search(r"^重要度[:：]\s*「?(必読|推奨|参考)」?\s*$", out, re.M)
     reason = re.search(r"^重要度の理由[:：]\s*(.+)$", out, re.M)
     if title and summary and detail:
         return Summary(

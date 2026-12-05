@@ -64,17 +64,17 @@ sys.dont_write_bytecode = True
 loader = importlib.machinery.SourceFileLoader("run", sys.argv[1])
 run = types.ModuleType("run")
 loader.exec_module(run)
-out = "タイトル: 訳\n要約: 短い要約。\n重要度: 高\n重要度の理由: 理由。\n詳細:\n## 背景\n文。\n"
-assert run.parse_summary(out) == run.Summary("訳", "短い要約。", "## 背景\n文。", "高", "理由。")
+out = "タイトル: 訳\n要約: 短い要約。\n重要度: 必読\n重要度の理由: 理由。\n詳細:\n## 背景\n文。\n"
+assert run.parse_summary(out) == run.Summary("訳", "短い要約。", "## 背景\n文。", "必読", "理由。")
 # 重要度が形式どおりでなければ、重要度だけを付けない
-assert run.parse_summary(out.replace("重要度: 高", "重要度: とても高い")) == run.Summary("訳", "短い要約。", "## 背景\n文。")
+assert run.parse_summary(out.replace("重要度: 必読", "重要度: 高")) == run.Summary("訳", "短い要約。", "## 背景\n文。")
 assert run.parse_summary("形式外の出力") == run.Summary("", "形式外の出力", "形式外の出力")
 assert run.split_message("## A\naa\n## B\nbb", limit=10) == ["## A\naa", "## B\nbb"]
 assert run.split_message("## A\na\n## B\nb", limit=20) == ["## A\na\n## B\nb"]
 assert run.split_message("x" * 25, limit=10) == ["x" * 10, "x" * 10, "x" * 5]
 assert run.parse_tags("") == {}
-assert run.parse_tags("claude-blog=1 importance-high=2") == {"claude-blog": "1", "importance-high": "2"}
-for bad in ["news=1", "anthropic-news=abc", "anthropic-news", "importance-urgent=1"]:
+assert run.parse_tags("claude-blog=1 must-read=2") == {"claude-blog": "1", "must-read": "2"}
+for bad in ["news=1", "anthropic-news=abc", "anthropic-news", "importance-high=1"]:
     try:
         run.parse_tags(bad)
         raise AssertionError(bad)
