@@ -98,20 +98,15 @@ notified "監視しているファイルが書き換えられました" "agent-e
 notified "サービスが失敗しました" "apt-daily-upgrade.service"
 notified "解消: システムのログが届いていません" "直近 10 分に 1 件も届いていません"
 
-# 指標: agent が PC の外から接続できるポートで待ち受けると、agent-env-security-metrics の指標からアラートになる
-# agent が画面用の VictoriaMetrics に書いた偽の指標は、アラートの判定には使われない（アラート用は別。egress で接続できない）
-runuser -u agent -- curl -sf --data-binary 'agent_env_listen_socket{proto="tcp",addr="0.0.0.0",port="1",user="spoof"} 1' \
+# 指標: agent が画面用の VictoriaMetrics に書いた偽の指標は、アラートの判定には使われない（アラート用は別。egress で接続できない）
+runuser -u agent -- curl -sf --data-binary 'agent_env_reboot_pending_seconds{job="node"} 999999999' \
   http://127.0.0.1:8428/api/v1/import/prometheus
-runuser -u agent -- python3 -m http.server -b 0.0.0.0 18083 > /dev/null 2>&1 &
-timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/18083) 2> /dev/null; do sleep 0.5; done'
 /usr/local/libexec/agent-env/security-metrics.sh /var/lib/agent-env/node-exporter/security.prom
-grep -qx 'agent_env_listen_socket{proto="tcp",addr="0.0.0.0",port="18083",user="agent"} 1' \
-  /var/lib/agent-env/node-exporter/security.prom
 grep -qx 'agent_env_reboot_pending_seconds 0' /var/lib/agent-env/node-exporter/security.prom
-notified "PC の外から接続できるポートが開いています" "agent が tcp 0.0.0.0:18083 で待ち受けています"
-kill $!
+# 判定（2 秒ごと）と通知（group_wait 1 秒）が何度か回るのを待ってから、届いていないことを確かめる
+sleep 10
 
-if grep -qE '192\.168\.9\.9|spoof|/usr/bin/dpkg|/usr/bin/install' /tmp/mon/discord.jsonl; then
+if grep -qE '192\.168\.9\.9|spoof|再起動待ち|/usr/bin/dpkg|/usr/bin/install' /tmp/mon/discord.jsonl; then
   echo "当たらないはずのログ・指標が通知されました" >&2
   cat /tmp/mon/discord.jsonl >&2
   exit 1

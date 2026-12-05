@@ -11,14 +11,6 @@ groups:
           title: ゲートウェイのログインの失敗が続いています
           summary: '直近 10 分で {{ $value | printf "%.0f" }} 回'
 
-      # PC の外から接続できるポートで、決まったユーザー以外が待ち受けている（エージェントが開いた開発用のサーバーなど）。
-      # root（sshd、tailscaled など）と、ネットワークのためのサービスのユーザーは除く
-      - alert: ExposedListener
-        expr: agent_env_listen_socket{job="node",user!~"root|avahi|dhcpcd|systemd-network|systemd-resolve"}
-        annotations:
-          title: PC の外から接続できるポートが開いています
-          summary: '{{ $labels.user }} が {{ $labels.proto }} {{ $labels.addr }}:{{ $labels.port }} で待ち受けています（確認: sudo ss -lntup）'
-
       # 自動の更新は入ったが、再起動されないまま 3 日経った（通常は unattended-upgrades が 04:30 に再起動する）
       - alert: RebootPending
         expr: agent_env_reboot_pending_seconds{job="node"} > 3 * 86400
