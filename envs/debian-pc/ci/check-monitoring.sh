@@ -24,7 +24,7 @@ grep -qx 'PrivateNetwork=yes' /src/envs/debian-pc/system/monitoring/agent-env-gp
 test -L /etc/systemd/system/multi-user.target.wants/agent-env-alertmanager.service
 grep -qx 'ConditionFileNotEmpty=/etc/agent-env/alert-discord-webhook' /etc/systemd/system/agent-env-alertmanager.service
 grep -q "アラートの通知先がありません" /tmp/bootstrap.log
-# 外から接続できるポートと再起動待ちの指標。システムのログの送信（systemd-journal-upload）は PC 内にだけ送る
+# 再起動待ちの指標。システムのログの送信（systemd-journal-upload）は PC 内にだけ送る
 test -L /etc/systemd/system/timers.target.wants/agent-env-security-metrics.timer
 test -L /etc/systemd/system/multi-user.target.wants/systemd-journal-upload.service
 grep -qx 'URL=http://127.0.0.1:942/insert/journald' /etc/systemd/journal-upload.conf.d/agent-env.conf

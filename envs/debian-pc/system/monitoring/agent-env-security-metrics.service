@@ -1,5 +1,5 @@
-# PC の外から接続できるポートと再起動待ちを調べ、node_exporter が読むファイルに書く（agent-env-security-metrics.timer が 1 分ごとに起動する）。
-# ソケットの持ち主を調べるので root で動かす。アラートの条件は alerts-metrics.yml
+# 再起動待ちを調べ、node_exporter が読むファイルに書く（agent-env-security-metrics.timer が 1 分ごとに起動する）。
+# アラートの条件は alerts-metrics.yml
 [Unit]
 Description=Write security metrics for node_exporter
 

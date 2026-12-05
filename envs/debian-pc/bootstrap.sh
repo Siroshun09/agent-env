@@ -348,7 +348,7 @@ if has_nvidia_gpu; then
 else
   echo "NVIDIA の GPU が無いので、GPU の指標は取りません"
 fi
-# 外から接続できるポートと再起動待ち（agent-env-security-metrics が書くファイル。アラートの条件は alerts-metrics.yml）
+# 再起動待ち（agent-env-security-metrics が書くファイル。アラートの条件は alerts-metrics.yml）
 install -d -m 0755 /usr/local/libexec/agent-env
 install -m 0755 "${ENV_DIR}/system/monitoring/security-metrics.sh" /usr/local/libexec/agent-env/security-metrics.sh
 install -m 0644 "${ENV_DIR}/system/monitoring/agent-env-security-metrics.service" "${ENV_DIR}/system/monitoring/agent-env-security-metrics.timer" /etc/systemd/system/
