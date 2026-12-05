@@ -17,7 +17,7 @@ usage() {
   exit 2
 }
 
-model="${LOCAL_LLM_MODEL:-qwen3.6-35b-a3b}"
+model="${LOCAL_LLM_MODEL:-qwen4-35b-a3b}"
 agent=false
 images=()
 while getopts ai: opt; do

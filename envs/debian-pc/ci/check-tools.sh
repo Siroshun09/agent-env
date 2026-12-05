@@ -66,8 +66,10 @@ apt-get install -s -q --no-install-recommends ${pkgs} | grep -q "^Inst nvidia-ke
 /opt/llama.cpp/current/llama-server --help | grep -q -- "--models-preset PATH"
 /opt/llama.cpp/current/llama-server --help | grep -q -- "--models-max N"
 # llama-models.ini が参照するファイルと、tools.conf でダウンロードするファイルが一致すること
+# （分割したモデルの 2 つ目以降は、llama-server が 1 つ目と同じディレクトリから読むので、ini には書かない）
 ini="$(sed -nE 's#^(model|mmproj) = /var/lib/llama/models/##p' /src/envs/debian-pc/system/llama-models.ini | sort)"
-conf="$(bash -c 'source /src/envs/debian-pc/tools.conf; for f in "${LLAMA_FILES[@]}"; do echo "${f%% *}"; done' | sort)"
+conf="$(bash -c 'source /src/envs/debian-pc/tools.conf; for f in "${LLAMA_FILES[@]}"; do echo "${f%% *}"; done' \
+  | grep -vE -- '-0000[2-9]-of-[0-9]{5}\.gguf$' | sort)"
 test -n "${ini}"
 test "${ini}" = "${conf}"
 grep -q "モデルとサーバーは入れません" /tmp/bootstrap.log
