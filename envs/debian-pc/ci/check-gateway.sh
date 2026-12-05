@@ -82,9 +82,10 @@ test "$(curl -s -o /dev/null -w '%{http_code}' -u "agent:${TERMINAL_PASSWORD}" h
 # ゲートウェイ経由でも同じ（Basic 認証はそのまま届く）
 test "$(gw_code term.agent-box.localhost:8700 /)" = 401
 test "$(gw_code term.agent-box.localhost:8700 / -u "agent:${TERMINAL_PASSWORD}")" = 200
-# tailnet では、ログインに加えて、ttyd 自身もパスワードを求める
-test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}")" = 401
-test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}" -u "agent:${TERMINAL_PASSWORD}")" = 200
+# tailnet では、ログインしていれば、ゲートウェイが ttyd の Basic 認証を付ける（WebKit は WebSocket に付けないため）。ログインしていなければ通さない
+test "$(tn_code agent-box.example.ts.net:8443 /)" = 401
+test "$(tn_code agent-box.example.ts.net:8443 / -u "agent:${TERMINAL_PASSWORD}")" = 401
+test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}")" = 200
 # 端末の内容を読むだけのページ（tmux-viewer）。ユニットの ExecStart をそのまま agent ユーザーで実行し、
 # agent の tmux のペインの内容を、ブラウザの端末と同じパスワードで、ゲートウェイ経由で読めること
 runuser -u agent -- tmux new-session -d -s ci-view 'echo VIEW_TEST; exec sleep 120'
@@ -97,8 +98,8 @@ view_get() { curl -s -u "agent:${TERMINAL_PASSWORD}" -H 'Host: term.agent-box.lo
 pane="$(view_get /view/ | sed -n 's|.*href="\(/view/[0-9]*\)#end">.*<b>ci-view:.*|\1|p')"
 test -n "${pane}"
 grep -q VIEW_TEST <<< "$(view_get "${pane}")"
-test "$(tn_code agent-box.example.ts.net:8443 /view/ -H "${tn_cookie}")" = 401
-test "$(tn_code agent-box.example.ts.net:8443 /view/ -H "${tn_cookie}" -u "agent:${TERMINAL_PASSWORD}")" = 200
+test "$(tn_code agent-box.example.ts.net:8443 /view/)" = 401
+test "$(tn_code agent-box.example.ts.net:8443 /view/ -H "${tn_cookie}")" = 200
 runuser -u agent -- tmux kill-session -t ci-view
 # 置いたゲートウェイと tmux-viewer の配布物を記録している（tools.conf が変わったときだけ置き直すため）。ソースから作っていたときの Go は消えている
 grep -qx "$(sed -n 's/^GATEWAY_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-gateway.sha256
