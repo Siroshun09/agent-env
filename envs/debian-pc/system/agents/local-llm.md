@@ -5,7 +5,6 @@ llama.cpp's llama-server runs at `http://127.0.0.1:8080/v1` (OpenAI-compatible, 
 | Model name (`"model"`) | Use |
 |---|---|
 | `qwen3.6-35b-a3b` | Text generation and image understanding. Context: 65536 tokens |
-| `qwen3-embedding-0.6b` | Embeddings (`/v1/embeddings`) |
 
 - It is less capable than you and can make mistakes. Check the source before relying on its output for important decisions.
 - A model is loaded on its first call, which can take tens of seconds or more. Generation is not fast either, so send requests one at a time instead of many in parallel.
@@ -28,14 +27,6 @@ local-llm -i screenshot.png "Transcribe all text in this image." < /dev/null
 
 With `-a`, the local LLM runs as an agent (Codex) in a read-only sandbox: it can read files and run commands such as `rg`, `ls`, or `git log` from the current directory, but cannot write files or use the network. Use it when the local LLM should find and read the relevant files itself, e.g. `local-llm -a "Which files in this repository read the DATABASE_URL environment variable?" < /dev/null`. It is slower, and Codex's own prompt takes about 5,000 tokens of the context.
 
-## Embeddings and scripts: the API
+## Scripts: the API
 
 Call `http://127.0.0.1:8080/v1` directly with a long timeout (about 10 minutes). Chat answers are in `.choices[0].message.content` (reasoning is returned separately in `reasoning_content`). `curl -sf http://127.0.0.1:8080/models` checks that it is running.
-
-Embeddings (`input` accepts an array of texts; prefix the search query, not the documents, with `Instruct: Given a search query, retrieve relevant passages that answer the query\nQuery: ` for better accuracy):
-
-```bash
-jq -n '{model: "qwen3-embedding-0.6b", input: ["text 1", "text 2"]}' \
-  | curl -sf --max-time 600 http://127.0.0.1:8080/v1/embeddings -H 'Content-Type: application/json' -d @- \
-  | jq -c '.data[].embedding'
-```

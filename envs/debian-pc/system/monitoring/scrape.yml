@@ -35,8 +35,6 @@ scrape_configs:
     static_configs:
       - targets: [127.0.0.1:8080]
         labels: {model: qwen3.6-35b-a3b}
-      - targets: [127.0.0.1:8080]
-        labels: {model: qwen3-embedding-0.6b}
     relabel_configs:
       - source_labels: [model]
         target_label: __param_model
