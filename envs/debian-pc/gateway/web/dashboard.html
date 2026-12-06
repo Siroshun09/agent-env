@@ -7,6 +7,7 @@
   系列の expr は VictoriaMetrics の問い合わせ、logs は VictoriaLogs の集計（stats で終わる LogsQL）。
   perHour は件数を 1 時間あたりに直す。パネルの buckets は横軸の区間の数（既定は 300）。
   Claude Code の指標は差分方式（送るたびに前回からの増分。managed-settings.json）なので、increase ではなく sum_over_time で足す。
+  [1i] は横軸の 1 区間（step）。区間ごとの量を perHour で 1 時間あたりに直す。
 -->
 <html lang="ja">
 <head>
@@ -115,26 +116,26 @@ section:first-child > h2 { margin-top: 0; }
       {"name": "処理中 {{model}}", "expr": "llamacpp:requests_processing"},
       {"name": "待ち {{model}}", "expr": "llamacpp:requests_deferred"}]}
   ]},
-  {"tab": "エージェント", "section": "エージェント（直近 24 時間の合計）", "panels": [
-    {"title": "Claude Code のトークン", "unit": "千トークン", "desc": "キャッシュ読み込みを除く", "series": [
-      {"name": "{{type}}", "expr": "sum by (type) (sum_over_time(claude_code_token_usage_tokens_total{type!=\"cacheRead\"}[1d])) / 1e3"}]},
+  {"tab": "エージェント", "section": "エージェント", "panels": [
+    {"title": "Claude Code のトークン", "unit": "千トークン/時", "desc": "キャッシュ読み込みを除く", "series": [
+      {"name": "{{type}}", "perHour": true, "expr": "sum by (type) (sum_over_time(claude_code_token_usage_tokens_total{type!=\"cacheRead\"}[1i])) / 1e3"}]},
     {"title": "Claude Code のキャッシュの効き", "unit": "%", "desc": "入力のうちキャッシュから読んだ割合", "series": [
-      {"name": "キャッシュ読み込み", "expr": "100 * sum(sum_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\"}[1d])) / sum(sum_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\"}[1d]))"}]},
-    {"title": "Claude Code のモデル別の出力", "unit": "千トークン", "series": [
-      {"name": "{{model}}", "expr": "sum by (model) (sum_over_time(claude_code_token_usage_tokens_total{type=\"output\"}[1d])) / 1e3"}]},
-    {"title": "Claude Code の稼働時間", "unit": "時間", "series": [
-      {"name": "Claude が動いた", "expr": "sum(sum_over_time(claude_code_active_time_seconds_total{type=\"cli\"}[1d])) / 3600"},
-      {"name": "人が操作した", "expr": "sum(sum_over_time(claude_code_active_time_seconds_total{type=\"user\"}[1d])) / 3600"}]},
-    {"title": "Claude Code が変更した行数", "unit": "行", "series": [
-      {"name": "追加", "expr": "sum(sum_over_time(claude_code_lines_of_code_count_total{type=\"added\"}[1d]))"},
-      {"name": "削除", "expr": "sum(sum_over_time(claude_code_lines_of_code_count_total{type=\"removed\"}[1d]))"}]},
-    {"title": "Claude Code のコミットと PR", "unit": "件", "series": [
-      {"name": "コミット", "expr": "sum(sum_over_time({__name__=~\"claude_code_commit_count.*\"}[1d]))"},
-      {"name": "PR", "expr": "sum(sum_over_time({__name__=~\"claude_code_pull_request_count.*\"}[1d]))"}]},
-    {"title": "Claude Code の編集の許可", "unit": "回", "series": [
-      {"name": "{{decision}}", "expr": "sum by (decision) (sum_over_time(claude_code_code_edit_tool_decision_total[1d]))"}]},
-    {"title": "Codex のリクエスト", "unit": "回", "series": [
-      {"name": "{{model}}", "expr": "sum by (model) (increase(codex_api_request_total[1d]))"}]}
+      {"name": "キャッシュ読み込み", "expr": "100 * sum(sum_over_time(claude_code_token_usage_tokens_total{type=\"cacheRead\"}[1i])) / sum(sum_over_time(claude_code_token_usage_tokens_total{type=~\"input|cacheRead|cacheCreation\"}[1i]))"}]},
+    {"title": "Claude Code のモデル別の出力", "unit": "千トークン/時", "series": [
+      {"name": "{{model}}", "perHour": true, "expr": "sum by (model) (sum_over_time(claude_code_token_usage_tokens_total{type=\"output\"}[1i])) / 1e3"}]},
+    {"title": "Claude Code の稼働時間", "unit": "分/時", "series": [
+      {"name": "Claude が動いた", "perHour": true, "expr": "sum(sum_over_time(claude_code_active_time_seconds_total{type=\"cli\"}[1i])) / 60"},
+      {"name": "人が操作した", "perHour": true, "expr": "sum(sum_over_time(claude_code_active_time_seconds_total{type=\"user\"}[1i])) / 60"}]},
+    {"title": "Claude Code が変更した行数", "unit": "行/時", "series": [
+      {"name": "追加", "perHour": true, "expr": "sum(sum_over_time(claude_code_lines_of_code_count_total{type=\"added\"}[1i]))"},
+      {"name": "削除", "perHour": true, "expr": "sum(sum_over_time(claude_code_lines_of_code_count_total{type=\"removed\"}[1i]))"}]},
+    {"title": "Claude Code のコミットと PR", "unit": "件/時", "series": [
+      {"name": "コミット", "perHour": true, "expr": "sum(sum_over_time({__name__=~\"claude_code_commit_count.*\"}[1i]))"},
+      {"name": "PR", "perHour": true, "expr": "sum(sum_over_time({__name__=~\"claude_code_pull_request_count.*\"}[1i]))"}]},
+    {"title": "Claude Code の編集の許可", "unit": "回/時", "series": [
+      {"name": "{{decision}}", "perHour": true, "expr": "sum by (decision) (sum_over_time(claude_code_code_edit_tool_decision_total[1i]))"}]},
+    {"title": "Codex のリクエスト", "unit": "回/時", "series": [
+      {"name": "{{model}}", "perHour": true, "expr": "sum by (model) (increase(codex_api_request_total[1i]))"}]}
   ]},
   {"tab": "エージェント", "section": "Claude Code のイベント", "panels": [
     {"title": "ツールの実行", "unit": "回/時", "buckets": 60, "series": [
@@ -353,7 +354,7 @@ function timeGrid(step) {
 }
 
 // fetchSeries は、1 つの系列の定義（expr は VictoriaMetrics、logs は VictoriaLogs）の問い合わせ結果を、横軸にそろえて返す。
-// perHour の系列は、区間ごとの件数を 1 時間あたりに直し、件数の無い区間を 0 にする
+// perHour の系列は、区間ごとの件数・量を 1 時間あたりに直し、記録の無い区間を 0 にする
 async function fetchSeries(s, g, signal) {
   const res = s.logs
     ? await query("/select/logsql/stats_query_range", { query: s.logs, start: g.start, end: g.end, step: `${g.step}s` }, signal)
