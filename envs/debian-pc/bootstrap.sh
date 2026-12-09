@@ -312,8 +312,6 @@ if [[ -s /etc/agent-env/alert-discord-webhook ]]; then
 else
   echo "警告: アラートの通知先がありません。README の「監視」を見て /etc/agent-env/alert-discord-webhook を置いてください"
 fi
-# vmui の Dashboards タブはやめた（監視の概要は gateway/web/dashboard.html）。以前の環境から消す（次回以降は不要）
-rm -rf /etc/agent-env/monitoring/dashboards
 # node_exporter が読むファイル（GPU の指標）の置き場所。書くのは root（agent-env-gpu-metrics）だけ
 install -d -m 0755 /var/lib/agent-env /var/lib/agent-env/node-exporter
 MONITORING_UNITS=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service
@@ -392,8 +390,6 @@ gateway_changed=false
 install_release_bin gateway_changed agent-env-gateway \
   "https://github.com/Siroshun09/agent-env/releases/download/envs/debian-pc/gateway/${GATEWAY_VERSION}/agent-env-gateway-linux-amd64.tar.gz" \
   "${GATEWAY_SHA256}" agent-env-gateway
-# 以前はソースからビルドしていた。そのときの Go と記録を消す（次回以降は不要）
-rm -rf /usr/local/lib/agent-env/go /usr/local/lib/agent-env/go.sha256 /usr/local/lib/agent-env/agent-env-gateway.stamp
 # ブラウザの端末の内容を読むだけのページ（tools/tmux-viewer）も、このリポジトリのリリースを使う
 viewer_changed=false
 install_release_bin viewer_changed agent-env-tmux-viewer \
