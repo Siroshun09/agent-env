@@ -23,10 +23,6 @@ mokutil
 claude-code
 mise
 gh
-# rootless podman（uidmap は Recommends なので --no-install-recommends では入らない）
-podman
-uidmap
-passt
 # Mac などからのリモート管理（ssh owner@agent-box.local）
 openssh-server
 avahi-daemon

@@ -48,13 +48,17 @@ apt-get update -q
 # コメント・空行を除いて packages.txt を読む
 mapfile -t PKGS < <(sed -e 's/#.*//' -e '/^\s*$/d' "${ENV_DIR}/packages.txt")
 apt-get install -y -q --no-install-recommends "${PKGS[@]}"
+# podman はやめた。以前の環境から消す（次回以降は不要。agent の ~/.local/share/containers のイメージは残す）
+if dpkg-query -W -f '${Status}' podman 2>/dev/null | grep -q "ok installed"; then
+  apt-get purge -y -q podman uidmap passt
+  apt-get autoremove -y -q --purge
+fi
 
 log "エージェント用ユーザー: ${AGENT_USER}"
 if ! id "${AGENT_USER}" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash "${AGENT_USER}"
 fi
 # sudo は付与しない。root が必要なもの（apt パッケージやツールの導入）はこのリポジトリに書く。
-# rootless podman 用の subuid/subgid は、uidmap が入っているので useradd が割り当てる。
 # owner は agent にパスワード無しで切り替えられる（ssh -t agent-box sudo -iu agent）。書式を確かめてから置く
 visudo -cqf "${ENV_DIR}/system/sudo/agent-env-owner"
 install -m 0440 "${ENV_DIR}/system/sudo/agent-env-owner" /etc/sudoers.d/agent-env-owner

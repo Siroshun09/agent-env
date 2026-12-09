@@ -7,7 +7,6 @@
 # アラートの判定に偽の指標を混ぜることや、通知を止める操作（Alertmanager の silence）、owner が実行したコマンドを含む
 # システムのログを読むことができないようにする（system/monitoring/）。
 # 名前解決（53 番）だけは、LAN のルーターや Tailscale の DNS（100.100.100.100）を使うことがあるので許可する。
-# 送信元のユーザーで判断するので、rootless podman のコンテナ（pasta が agent として通信する）にも効く。
 # ほかのファイアウォール（Tailscale が作るものなど）を消さないように、自分のテーブルだけを作り直す
 
 table inet agent_env_egress

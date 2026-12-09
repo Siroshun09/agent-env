@@ -11,7 +11,6 @@ su - agent -c 'rm -r ~/work && ln -s /var/lib ~/work'
 test "$(stat -c '%U %a' /var/lib)" = "root 755"
 su - agent -c 'rm ~/work && mkdir ~/work'
 id agent
-grep "^agent:" /etc/subuid /etc/subgid
 test -f /etc/apt/apt.conf.d/52agent-env-unattended-upgrades
 
 # エージェントのツール
