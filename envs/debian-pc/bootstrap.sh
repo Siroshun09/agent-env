@@ -48,11 +48,6 @@ apt-get update -q
 # コメント・空行を除いて packages.txt を読む
 mapfile -t PKGS < <(sed -e 's/#.*//' -e '/^\s*$/d' "${ENV_DIR}/packages.txt")
 apt-get install -y -q --no-install-recommends "${PKGS[@]}"
-# podman はやめた。以前の環境から消す（次回以降は不要。agent の ~/.local/share/containers のイメージは残す）
-if dpkg-query -W -f '${Status}' podman 2>/dev/null | grep -q "ok installed"; then
-  apt-get purge -y -q podman uidmap passt
-  apt-get autoremove -y -q --purge
-fi
 
 log "エージェント用ユーザー: ${AGENT_USER}"
 if ! id "${AGENT_USER}" >/dev/null 2>&1; then
@@ -82,8 +77,6 @@ install -m 0644 "${ENV_DIR}/system/claude-code/managed-settings.json" /etc/claud
 # エージェントへの指示。Claude Code は管理者用の CLAUDE.md として読む（ユーザーは除外できない）。毎回のリクエストに含まれるので短くし、
 # ローカル LLM の呼び出し方の詳細は、必要なときにエージェントが読む別のファイルにする
 install -m 0644 "${ENV_DIR}/system/agents/instructions.md" /etc/claude-code/CLAUDE.md
-# Codex はやめた。以前の環境から消す（次回以降は不要。agent の ~/.codex のログイン情報と履歴は残す）
-rm -rf /etc/codex /etc/profile.d/agent-env-monitoring.sh
 install -d -m 0755 /etc/agent-env
 install -m 0644 "${ENV_DIR}/system/agents/local-llm.md" /etc/agent-env/local-llm.md
 # ローカル LLM に一度だけ依頼し、応答だけを表示するコマンド
@@ -91,8 +84,6 @@ install -m 0755 "${ENV_DIR}/system/agents/local-llm.sh" /usr/local/bin/local-llm
 install -m 0644 "${ENV_DIR}/system/profile.d/agent-env-mise.sh" /etc/profile.d/
 install -d -m 0755 /etc/mise
 install -m 0644 "${ENV_DIR}/system/mise/config.toml" /etc/mise/config.toml
-# 以前入れていた Codex CLI を消す（次回以降は不要）
-runuser -u "${AGENT_USER}" -- env -C "/home/${AGENT_USER}" HOME="/home/${AGENT_USER}" mise uninstall --all npm:@openai/codex > /dev/null 2>&1 || true
 # グローバルの言語ツール（Java、Go、Node.js、pnpm）を agent ユーザーとして入れる。
 # 失敗しても残りの設定は続ける（次の bootstrap で再試行する）
 if ! runuser -u "${AGENT_USER}" -- env -C "/home/${AGENT_USER}" HOME="/home/${AGENT_USER}" MISE_YES=1 mise install; then
@@ -321,8 +312,6 @@ if [[ -s /etc/agent-env/alert-discord-webhook ]]; then
 else
   echo "警告: アラートの通知先がありません。README の「監視」を見て /etc/agent-env/alert-discord-webhook を置いてください"
 fi
-# vmui の Dashboards タブはやめた（監視の概要は gateway/web/dashboard.html）。以前の環境から消す（次回以降は不要）
-rm -rf /etc/agent-env/monitoring/dashboards
 # node_exporter が読むファイル（GPU の指標）の置き場所。書くのは root（agent-env-gpu-metrics）だけ
 install -d -m 0755 /var/lib/agent-env /var/lib/agent-env/node-exporter
 MONITORING_UNITS=(agent-env-victoriametrics.service agent-env-victorialogs.service agent-env-node-exporter.service
@@ -401,8 +390,6 @@ gateway_changed=false
 install_release_bin gateway_changed agent-env-gateway \
   "https://github.com/Siroshun09/agent-env/releases/download/envs/debian-pc/gateway/${GATEWAY_VERSION}/agent-env-gateway-linux-amd64.tar.gz" \
   "${GATEWAY_SHA256}" agent-env-gateway
-# 以前はソースからビルドしていた。そのときの Go と記録を消す（次回以降は不要）
-rm -rf /usr/local/lib/agent-env/go /usr/local/lib/agent-env/go.sha256 /usr/local/lib/agent-env/agent-env-gateway.stamp
 # ブラウザの端末の内容を読むだけのページ（tools/tmux-viewer）も、このリポジトリのリリースを使う
 viewer_changed=false
 install_release_bin viewer_changed agent-env-tmux-viewer \
