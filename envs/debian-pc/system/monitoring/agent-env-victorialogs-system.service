@@ -1,6 +1,6 @@
 # システムのログ（journald）の保存と、ログを見る画面（vmui）。PC 内（127.0.0.1:942）だけで待ち受ける。
 # systemd-journal-upload が送り、vmalert（agent-env-vmalert-logs）がアラートの条件を調べる。
-# owner が実行したコマンド（sudo のログ）なども含むので、Claude Code と Codex のログ（agent-env-victorialogs）とは分け、
+# owner が実行したコマンド（sudo のログ）なども含むので、Claude Code のログ（agent-env-victorialogs）とは分け、
 # エージェント（agent と llama）からは接続できないようにしている（system/network/egress.nft）。
 # 画面: Mac で ssh -N -L 9429:127.0.0.1:942 agent-box を実行したまま http://localhost:9429/select/vmui/
 # 状況確認: journalctl -u agent-env-victorialogs-system

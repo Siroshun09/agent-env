@@ -1,6 +1,6 @@
 # VictoriaMetrics が取りに行く対象。bootstrap.sh が /etc/agent-env/monitoring/scrape.yml に配置する。
 # 画面用（agent-env-victoriametrics）とアラート用（agent-env-victoriametrics-system）の両方がこの設定で取りに行く。
-# Claude Code と Codex の指標は、それぞれから OpenTelemetry で画面用に送られてくるのでここには書かない
+# Claude Code の指標は、OpenTelemetry で画面用に送られてくるのでここには書かない
 global:
   scrape_interval: 30s
 

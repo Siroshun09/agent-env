@@ -1,5 +1,5 @@
 # アラートのための指標の保存（PC 内の 127.0.0.1:842 だけで待ち受ける）。agent-env-vmalert-metrics がアラートの条件を調べる。
-# 取りに行く対象は agent-env-victoriametrics と同じ（scrape.yml）。agent-env-victoriametrics は Claude Code と Codex から
+# 取りに行く対象は agent-env-victoriametrics と同じ（scrape.yml）。agent-env-victoriametrics は Claude Code から
 # 指標を受け取るので、エージェントも任意の指標を書き込める（/api/v1/import など）。アラートの判定に偽の指標を混ぜられないように分け、
 # エージェント（agent と llama）からは接続できないようにしている（system/network/egress.nft）。
 # 画面: Mac で ssh -N -L 8429:127.0.0.1:842 agent-box を実行したまま http://localhost:8429/vmui/
