@@ -77,8 +77,6 @@ install -m 0644 "${ENV_DIR}/system/claude-code/managed-settings.json" /etc/claud
 # エージェントへの指示。Claude Code は管理者用の CLAUDE.md として読む（ユーザーは除外できない）。毎回のリクエストに含まれるので短くし、
 # ローカル LLM の呼び出し方の詳細は、必要なときにエージェントが読む別のファイルにする
 install -m 0644 "${ENV_DIR}/system/agents/instructions.md" /etc/claude-code/CLAUDE.md
-# Codex はやめた。以前の環境から消す（次回以降は不要。agent の ~/.codex のログイン情報と履歴は残す）
-rm -rf /etc/codex /etc/profile.d/agent-env-monitoring.sh
 install -d -m 0755 /etc/agent-env
 install -m 0644 "${ENV_DIR}/system/agents/local-llm.md" /etc/agent-env/local-llm.md
 # ローカル LLM に一度だけ依頼し、応答だけを表示するコマンド
@@ -86,8 +84,6 @@ install -m 0755 "${ENV_DIR}/system/agents/local-llm.sh" /usr/local/bin/local-llm
 install -m 0644 "${ENV_DIR}/system/profile.d/agent-env-mise.sh" /etc/profile.d/
 install -d -m 0755 /etc/mise
 install -m 0644 "${ENV_DIR}/system/mise/config.toml" /etc/mise/config.toml
-# 以前入れていた Codex CLI を消す（次回以降は不要）
-runuser -u "${AGENT_USER}" -- env -C "/home/${AGENT_USER}" HOME="/home/${AGENT_USER}" mise uninstall --all npm:@openai/codex > /dev/null 2>&1 || true
 # グローバルの言語ツール（Java、Go、Node.js、pnpm）を agent ユーザーとして入れる。
 # 失敗しても残りの設定は続ける（次の bootstrap で再試行する）
 if ! runuser -u "${AGENT_USER}" -- env -C "/home/${AGENT_USER}" HOME="/home/${AGENT_USER}" MISE_YES=1 mise install; then
