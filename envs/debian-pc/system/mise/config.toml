@@ -7,4 +7,4 @@ go = "1.27.4"
 node = "26.14.0"
 pnpm = "12.25.1"
 # Codex CLI（npm で入れるので node が要る。設定は /etc/codex/managed_config.toml）
-"npm:@openai/codex" = "0.172.0"
+"npm:@openai/codex" = "0.173.0"
