@@ -27,10 +27,9 @@ id owner >/dev/null 2>&1 || useradd owner
 runuser -u owner -- sudo -n -iu agent whoami | grep -qx agent
 if runuser -u owner -- sudo -n true 2>/dev/null; then exit 1; fi
 if runuser -u agent -- sudo -n -u owner true 2>/dev/null; then exit 1; fi
-# mise のグローバルの言語ツールと Codex CLI
-su - agent -c 'java -version && go version && node --version && pnpm --version && codex --version'
-# Codex のサンドボックス用の bubblewrap と、ローカル LLM に依頼するコマンド（サーバーが無ければすぐ失敗する）
-command -v bwrap
+# mise のグローバルの言語ツール
+su - agent -c 'java -version && go version && node --version && pnpm --version'
+# ローカル LLM に依頼するコマンド（サーバーが無ければすぐ失敗する）
 su - agent -c 'if local-llm hello < /dev/null 2> /tmp/local-llm.err; then exit 1; fi; grep -q "接続できません" /tmp/local-llm.err'
 
 # bootstrap はもう一度実行しても成功する。定期実行の一覧に無いタイマーは消す（最後に確かめる）
@@ -41,15 +40,6 @@ systemctl enable --quiet agent-env-automation-removed.timer
 cmp /src/envs/debian-pc/system/agents/instructions.md /etc/claude-code/CLAUDE.md
 cmp /src/envs/debian-pc/system/agents/local-llm.md /etc/agent-env/local-llm.md
 grep -q "/etc/agent-env/local-llm.md" /etc/claude-code/CLAUDE.md
-# Codex は管理者用の設定の developer_instructions で読む（TOML として読めること）
-python3 -c 'import sys, tomllib; c = tomllib.load(open("/etc/codex/managed_config.toml", "rb")); sys.exit(c["developer_instructions"] != open("/etc/claude-code/CLAUDE.md").read())'
-# Codex のサンドボックスで書き込みを許可するディレクトリが、agent ユーザーの所有で存在すること
-python3 -c 'import tomllib; print("\n".join(tomllib.load(open("/etc/codex/managed_config.toml", "rb"))["permissions"]["agent-env"]["filesystem"]))' \
-  | while read -r d; do test "$(stat -c %U "${d}")" = agent; done
-# Codex が権限プロファイルを読み、外向きの通信と ~/.gradle への書き込みが有効になっていること（ログイン不要の確認用コマンド）
-su - agent -c 'cd ~/work && codex debug prompt-input' > /tmp/codex-prompt.json
-grep -q 'Network access is enabled' /tmp/codex-prompt.json || { cat /tmp/codex-prompt.json; exit 1; }
-grep -q 'access=\\"write\\"><path>/home/agent/.gradle</path>' /tmp/codex-prompt.json
 # 管理者用の設定は agent ユーザーの設定（ユーザー単位・プロジェクト単位）より優先される
 su - agent -c "claude update" 2>&1 | grep -q "disabled by your administrator"
 
@@ -97,7 +87,7 @@ kill "${llama_pid}"
 # GPU がある場合に入れる CUDA ランタイムの依存関係が解決できること
 apt-get install -s -q --no-install-recommends cuda-cudart-13-5 libcublas-13-5 | grep -q "^Inst libcublas-13-5 "
 # root 以外が書き換えられるファイルが無いこと（llama.cpp の配布物は 777 のディレクトリを含む）
-test -z "$(find /opt/llama.cpp /etc/agent-env /etc/claude-code /etc/codex /usr/local/lib/agent-env /var/lib/agent-env -perm -o+w ! -type l)"
+test -z "$(find /opt/llama.cpp /etc/agent-env /etc/claude-code /usr/local/lib/agent-env /var/lib/agent-env -perm -o+w ! -type l)"
 # 定期実行: automations.conf の一覧のタイマーが有効で、ユニットが正しいこと
 test -L /etc/systemd/system/timers.target.wants/agent-env-automation-anthropic-blog.timer
 grep -qx 'Unit=agent-env-automation@anthropic-blog.service' /etc/systemd/system/agent-env-automation-anthropic-blog.timer

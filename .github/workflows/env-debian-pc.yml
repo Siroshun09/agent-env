@@ -104,7 +104,7 @@ jobs:
     #   egress:     LAN・tailnet への通信を止めるファイアウォール
     #   monitoring: 監視（VictoriaMetrics・VictoriaLogs・node_exporter・GPU の指標）
     #   gateway:    ゲートウェイとブラウザの端末
-    #   llm:        local-llm と、それを使う定期実行の処理（automations/）、Codex・Claude Code のテレメトリ
+    #   llm:        local-llm と、それを使う定期実行の処理（automations/）、Claude Code のテレメトリ
     # monitoring・gateway・llm は、先に起動した監視のサービスを共有する。
     # llm-offline は監視のサービスを止めるので、最後に実行する。
     runs-on: ubuntu-26.04

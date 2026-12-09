@@ -10,7 +10,7 @@
 | OS のインストールとパーティション | 秘密情報（Claude のログイン、ChatGPT のサインイン、GitHub のトークン） |
 | ユーザーの分離（人間用の `owner` / エージェント用の `agent`） | エージェントが作業中のリポジトリ |
 | パッケージと podman、OS の更新設定 | |
-| エージェントのツール（Claude Code、Codex、mise、gh）と、その管理者用の設定 | |
+| エージェントのツール（Claude Code、mise、gh）と、その管理者用の設定 | |
 | NVIDIA ドライバーとローカル LLM（llama.cpp とモデル） | |
 
 `agent` には sudo 権限がありません。エージェントのツールに apt パッケージが必要な場合は、`envs/debian-pc/packages.txt` に追加してください。言語ツールは各プロジェクトの `mise.toml` で管理します。Java、Go、pnpm はグローバルに入れていて、バージョンは `envs/debian-pc/system/mise/config.toml` で固定し、Renovate が更新します。
@@ -18,7 +18,7 @@
 ## 方針
 - PC は使い捨てにし、状態はリポジトリと外部に置きます。作り直すときは ISO から再インストールするだけです。
 - 人間用ユーザーとエージェント用ユーザーを分け、エージェントには sudo 権限を与えません。
-- エージェントのツールの設定のうち、エージェント自身に変えられたくないもの（Codex のサンドボックスの権限など）は、root 所有の管理者用の設定に置きます。管理者用の設定は、ユーザーやプロジェクトの設定より優先されます。
+- エージェントのツールの設定のうち、エージェント自身に変えられたくないもの（Claude Code の自動更新の停止など）は、root 所有の管理者用の設定に置きます。管理者用の設定は、ユーザーやプロジェクトの設定より優先されます。
 - エージェント（`agent`）とローカル LLM（`llama`）からは、LAN と tailnet の機器（ルーター、NAS、Mac など）に接続できません（`envs/debian-pc/system/network/egress.nft` の nftables）。PC が乗っ取られても、ほかの機器に被害を広げないためです。インターネット、PC の中（127.0.0.1）、名前解決（53 番）は使えます。エージェントが待ち受けたポート（開発用のサーバーなど）にも、応答を返せないので LAN と tailnet からは接続できません。止めた通信は `journalctl -k -g agent-env-egress` で確認でき、LAN の機器を使わせたいときは egress.nft に例外を足します。
 - 秘密情報はリポジトリに入れません。ISO にはパスワードのハッシュ、SSH 公開鍵、MOK の登録用のパスワード（インストール直後に 1 回だけ使う数字 8 桁）が入るため、CI でも ISO は公開しません。
 
@@ -70,7 +70,7 @@ automations/                   agent ユーザーで定期実行する処理（<
 7. エージェントの認証をします（初回のみ）。手順は「エージェントの準備」を参照してください。
 
 ## エージェントの準備
-初回セットアップが終わると、Claude Code（`claude`）、Codex（`codex`、mise で入れる）、mise、gh が入っています。認証情報はリポジトリにも ISO にも入らないので、最初に一度だけ手で設定します。
+初回セットアップが終わると、Claude Code（`claude`）、mise、gh が入っています。認証情報はリポジトリにも ISO にも入らないので、最初に一度だけ手で設定します。
 
 ```bash
 ssh -t agent-box sudo -iu agent
@@ -80,7 +80,6 @@ ssh -t agent-box sudo -iu agent
 
 `agent` ユーザーで次を実行します。
 - Claude Code: `cd ~/work && claude` を起動してログインします。表示された URL を Mac のブラウザで開いて認証します。続けて表示される `~/work` を信頼するかの確認で、信頼を選びます。
-- Codex: `codex login --device-auth` で ChatGPT のプランでサインインします（ブラウザの無い PC なので、表示されたコードを Mac のブラウザで入力します）。サンドボックスは管理者用の設定の権限プロファイル `agent-env`（既定）で、作業中のリポジトリに加えてビルドツールのキャッシュ（`~/.gradle`、`~/.m2`、`~/go`、`~/.cache` など）への書き込みと、外向きの通信を許可しています。
 - GitHub: [fine-grained personal access token](https://github.com/settings/personal-access-tokens) を、リポジトリの持ち主（個人と各 org）ごとに 1 枚ずつ発行し、`agent-env-github-token set <持ち主>` で保存します（トークンを貼り付け、Enter と Ctrl+D）。fine-grained PAT は 1 枚で 1 つの持ち主のリポジトリにしか使えないためです。
   - トークンは対象のリポジトリに限定し、権限は Contents と Pull requests の Read and write だけにして、有効期限を付けてください。org のトークンは、org の設定で fine-grained PAT が許可されている必要があります（管理者の承認が必要な場合もあります）。`main` へのマージはブランチ保護で防ぎます。
   - git は接続先の URL（`https://github.com/<持ち主>/...`）、gh は操作対象のリポジトリ（`-R`、`gh repo clone <持ち主>/<名前>`、今いるリポジトリの `gh repo set-default` やリモートなど）から持ち主を判断し、そのトークンを使います。エージェントは使い分けを意識する必要はありません。
@@ -92,9 +91,9 @@ ssh -t agent-box sudo -iu agent
     - リポジトリの設定で `core.hooksPath` を変えている場合（husky など）は、このフックは動きません。
   - 保存済みのトークンの一覧は `agent-env-github-token list`、削除は `agent-env-github-token remove <持ち主>` です。トークンは `~/.config/agent-env/github-tokens/` に保存されます（`agent` ユーザーだけが読めます）。
 
-エージェントのツールの管理者用の設定（`envs/debian-pc/system/claude-code/`、`envs/debian-pc/system/codex/`）は、bootstrap が `/etc/claude-code/`、`/etc/codex/` に配置します。`agent` ユーザーの設定では上書きできません。
+エージェントのツールの管理者用の設定（`envs/debian-pc/system/claude-code/`）は、bootstrap が `/etc/claude-code/` に配置します。`agent` ユーザーの設定では上書きできません。
 
-提供元への利用状況などの送信は止めています。Claude Code は利用状況・エラー報告・フィードバック・満足度調査、Codex は利用状況の分析（analytics）とフィードバックのアップロード、Tailscale は診断ログ（`TS_NO_LOGS_NO_SUPPORT`。Tailscale のサポートは受けられなくなります）です。Claude Code は利用状況の送信を止めると機能フラグも取得しなくなるので、機能フラグが必要な機能（Remote Control など）は使えません。
+提供元への利用状況などの送信は止めています。Claude Code は利用状況・エラー報告・フィードバック・満足度調査、Tailscale は診断ログ（`TS_NO_LOGS_NO_SUPPORT`。Tailscale のサポートは受けられなくなります）です。Claude Code は利用状況の送信を止めると機能フラグも取得しなくなるので、機能フラグが必要な機能（Remote Control など）は使えません。
 この PC の監視（[監視](#監視)）への送信は、これとは別の仕組み（OpenTelemetry）で、PC の外には出ません。
 
 ## Mac からの接続
@@ -177,7 +176,7 @@ PC が起動すると、次のサービスが起動します。「エージェ�
 
 | | 使い方 | 仕組み |
 |---|---|---|
-| ブラウザの端末（Claude Code、Codex など） | `ssh -N agent-box` を実行したまま、ブラウザで http://term.agent-box.localhost を開きます。ユーザー名は `agent`、パスワードは `ssh agent-box sudo cat /etc/agent-env/terminal.env` で確認します。`claude`、`codex` をそのまま起動できます。Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択でき、選択した文字はクリップボードにコピーされます。貼り付けは Cmd+V です | ttyd と tmux（`agent-env-terminal.service`）。ブラウザを閉じても作業は続き、開き直すと同じ画面に戻ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイを通して開きます |
+| ブラウザの端末（Claude Code など） | `ssh -N agent-box` を実行したまま、ブラウザで http://term.agent-box.localhost を開きます。ユーザー名は `agent`、パスワードは `ssh agent-box sudo cat /etc/agent-env/terminal.env` で確認します。`claude` をそのまま起動できます。Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択でき、選択した文字はクリップボードにコピーされます。貼り付けは Cmd+V です | ttyd と tmux（`agent-env-terminal.service`）。ブラウザを閉じても作業は続き、開き直すと同じ画面に戻ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイを通して開きます |
 | 端末の内容を読むだけのページ（スマホで文字を選んでコピーするため） | http://term.agent-box.localhost/view/ を開きます（tailnet からは端末と同じ 8443 番の `/view/`）。ユーザー名とパスワードはブラウザの端末と同じです（tailnet からはログインだけで開けます）。tmux のペインの一覧から選ぶと、内容（スクロールバック 2000 行）をテキストで表示します。自動では更新しないので、「更新」で取り直します。入力はできません | `tools/tmux-viewer`（`agent-env-tmux-viewer.service`）。ブラウザの端末の tmux から、`agent` ユーザーとして内容を読み取ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが `/view/` の下だけを振り分けます |
 
 どのセッションも `agent` ユーザーの `~/work` で始まります。ブラウザの端末の tmux と bash は、[dotfiles](https://github.com/Siroshun09/dotfiles) の `.tmux.conf` と `.bashrc` を使います（bootstrap が `~/dotfiles` に clone して最新にし、シンボリックリンクを張ります。動作中の tmux には `tmux source ~/.tmux.conf` で反映します）。リポジトリの clone や worktree の作成はエージェントに任せます。
@@ -194,7 +193,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
   | `qwen4-35b-a3b` | 文章の生成と画像の読み取り | Qwen4 35B-A3B（4bit 量子化、約 36GB。うち約 11.5GB は n-gram の埋め込みの表で、メインメモリに置きます）と画像入力用の mmproj（約 0.9GB）。MoE のモデルで、VRAM（8GB）に収まらないエキスパートは `--fit` が自動でメインメモリ側に置きます |
 
 - llama-server はルーターモードで動き、リクエストの `"model"` で指定されたモデルを必要になった時点で読み込みます（同時に 2 つまで）。初回の呼び出しは読み込みの分だけ遅くなります。
-- Codex からは `codex -c model_provider=llama-cpp -m qwen4-35b-a3b` で使えます（Responses API で接続します）。`claude -p` のように一度だけ依頼して応答だけを見るときは `local-llm "…"` を使います（`cat file | local-llm "要約して"` のように標準入力も、`-i` で画像も渡せます）。`local-llm` は既定では Codex を通さずに API を直接呼ぶので、余計な指示が入らず、LLM がコマンドを実行することもありません（扱うデータに紛れた指示に従っても、文章を返すことしかできません）。`-a` を付けると、Codex を読み取り専用のサンドボックスで使い、LLM 自身がファイルを読んだりコマンド（`rg`、`git log` など）を実行したりして調べます（書き込みと通信はできません）。思考は llama-server の既定のまま（有効、上限なし）です。スクリプトなどからは `http://127.0.0.1:8080/v1` を直接呼び、`"model"` にモデル名を指定します。
+- `claude -p` のように一度だけ依頼して応答だけを見るときは `local-llm "…"` を使います（`cat file | local-llm "要約して"` のように標準入力も、`-i` で画像も渡せます）。`local-llm` は API を直接呼ぶので、余計な指示が入らず、LLM がコマンドを実行することもありません（扱うデータに紛れた指示に従っても、文章を返すことしかできません）。思考は llama-server の既定のまま（有効、上限なし）です。スクリプトなどからは `http://127.0.0.1:8080/v1` を直接呼び、`"model"` にモデル名を指定します。
 - Mac からは、`ssh -N agent-box` を実行したまま http://llm.agent-box.localhost を開くとチャット画面を使えます。
 - チャット画面では、Web のページを読むツール `web_fetch`（`envs/debian-pc/webfetch/`）を使えます。検索は、モデルが DuckDuckGo の HTML 版の検索結果を読んで行います。
   - llama-server が MCP サーバーとして、ツールが呼ばれたときだけ起動します（常駐しません。登録は `system/llama-mcp.json`）。bootstrap は、ゲートウェイと同じく、このリリースのバイナリを `tools.conf` で固定して置きます。
@@ -202,7 +201,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
   - PC の中（127.0.0.1 の各サービス）、LAN、tailnet には、接続する直前に宛先の IP アドレスを確かめて接続しません。LAN と tailnet への接続は egress.nft も止めます。
   - チャットで外に出したくないデータを扱うときは、ツールを使わせないでください（データに紛れた指示に従って、データを URL に含めて送るおそれがあります）。API（`local-llm` を含む）はツールを実行しません。
   - ツールを有効にすると、llama-server は 127.0.0.1 宛ての同じオリジンからのリクエストだけを受け付けるので、ゲートウェイは同じオリジンかを確かめたうえで、Host を 127.0.0.1:8080 にし、Origin を外して中継します。
-- Claude Code と Codex には、ローカル LLM を使う場面を指示しています（`envs/debian-pc/system/agents/instructions.md`）。外に出したくないデータの処理、大量のテキストの下処理、意味での検索などで使い、コードの設計や実装など品質が重要な作業には使いません。ローカル LLM が動いていないときは、外に出したくないデータを自分で読まずに止まり、ユーザーに伝えるよう指示しています（指示なので強制ではありません）。Claude Code は管理者用の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）として、Codex は管理者用の設定の `developer_instructions` として読みます。
+- Claude Code には、ローカル LLM を使う場面を指示しています（`envs/debian-pc/system/agents/instructions.md`）。外に出したくないデータの処理、大量のテキストの下処理、意味での検索などで使い、コードの設計や実装など品質が重要な作業には使いません。ローカル LLM が動いていないときは、外に出したくないデータを自分で読まずに止まり、ユーザーに伝えるよう指示しています（指示なので強制ではありません）。管理者用の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）として読みます。
   - 文章の処理には `local-llm` コマンドを使うよう指示しています。この指示は毎回のリクエストに含まれるので短くしています。画像、埋め込み、入力の上限などの詳細（`agents/local-llm.md`、PC では `/etc/agent-env/local-llm.md`）は、必要なときにエージェントが読みます。
 - モデルを追加・削除するときは、`tools.conf` の `LLAMA_FILES`、`system/llama-models.ini` を書き換えます。`tools.conf` から消したファイルは、次の bootstrap で消えます。モデルは / （128GB）に置くので、合計サイズに注意してください。
 - llama.cpp は毎日リリースされるので、Renovate の更新 PR は週 1 回です。バージョンと SHA256（GitHub がリリースの添付ファイルごとに公開している値）を一緒に更新します。
@@ -258,7 +257,7 @@ Anthropic と Claude のブログの新しい記事を探し、本文をロー�
   ```
 
 ## 監視
-マシン、GPU、ローカル LLM、エージェント（Claude Code と Codex）の状態を、PC の中だけで記録します（`envs/debian-pc/system/monitoring/`）。どのサービスも PC 内（127.0.0.1）だけで待ち受け、外部とは通信しません（systemd の `IPAddressDeny` で禁止しています）。例外は、[アラート](#アラート)を Discord に送る Alertmanager だけです。
+マシン、GPU、ローカル LLM、エージェント（Claude Code）の状態を、PC の中だけで記録します（`envs/debian-pc/system/monitoring/`）。どのサービスも PC 内（127.0.0.1）だけで待ち受け、外部とは通信しません（systemd の `IPAddressDeny` で禁止しています）。例外は、[アラート](#アラート)を Discord に送る Alertmanager だけです。
 
 | 記録するもの | 取り方 | 保存先 |
 |---|---|---|
@@ -266,12 +265,12 @@ Anthropic と Claude のブログの新しい記事を探し、本文をロー�
 | GPU（使用率、VRAM、消費電力、温度など） | `nvidia-smi` の結果をファイルに書き、node_exporter が読む（`agent-env-gpu-metrics.timer`。NVIDIA の GPU がある場合だけ） | 同上 |
 | ローカル LLM（トークン数、処理速度、待ちの数など） | llama-server の `--metrics`。読み込まれているモデルの分だけ取れる | 同上 |
 | ゲートウェイ（リクエスト、拒否、tailnet のログイン、振り分け先への接続の失敗の数） | ゲートウェイの内部用の入口（127.0.0.1:8702 の `/metrics`。tailscale serve にもほかの入口にも載せないので、PC の外からは届かない） | VictoriaMetrics が 30 秒ごとに取りに行く。拒否とログインの失敗は、送信元（tailnet での IP）とともに `journalctl -u agent-env-gateway` にも残る |
-| Claude Code と Codex の利用状況（`-a` なしの `local-llm` は Codex を通さないので、ローカル LLM の指標だけに表れる） | 管理者用の設定で OpenTelemetry を有効にし、エージェントから送る | 指標（トークン数、所要時間など）は VictoriaMetrics、イベント（API の呼び出し、ツールの実行など）は VictoriaLogs |
+| Claude Code の利用状況（`local-llm` は Claude Code を通さないので、ローカル LLM の指標だけに表れる） | 管理者用の設定で OpenTelemetry を有効にし、エージェントから送る | 指標（トークン数、所要時間など）は VictoriaMetrics、イベント（API の呼び出し、ツールの実行など）は VictoriaLogs |
 
 - 主要な指標（CPU、メモリ、ディスク、GPU、ローカル LLM、エージェント、Claude Code のイベント、ゲートウェイ）は、`ssh -N agent-box` を実行したまま http://dash.agent-box.localhost を開くと 1 ページで見られます（30 秒ごとに更新）。ページは `envs/debian-pc/gateway/web/dashboard.html` で、グラフの描画には uPlot を jsDelivr から読み込みます（版と SRI ハッシュで固定）。
 - 細かく調べるとき（範囲の拡大、任意のクエリ）は、指標は http://metrics.agent-box.localhost/vmui/ 、ログは http://logs.agent-box.localhost/select/vmui/ を使います。
 - 指標は 90 日、ログは 30 日（上限 5GiB）保存します。ディスクの空きが 5GiB を下回ると書き込みを止めます。メモリと CPU の使用には上限を設け、エージェントと llama-server を優先します。
-- プロンプトと応答の本文、ツールの引数と出力（コマンドの内容など）は記録しません（Codex は既定で送ってくるので、VictoriaLogs が受け取るときに捨てます）。Claude Code のイベントには、ログインしているアカウントのメールアドレスと組織 ID が含まれます（PC の中だけに保存されます）。
+- プロンプトと応答の本文、ツールの引数と出力（コマンドの内容など）は記録しません。Claude Code のイベントには、ログインしているアカウントのメールアドレスと組織 ID が含まれます（PC の中だけに保存されます）。
 - エージェントの利用状況はエージェント自身が送るので、`agent` ユーザーが止めたり、偽の値を足したりできます。資源と利用状況を見るためのもので、監査には使えません。過去のデータの削除などの管理用 API には、root しか読めない鍵（`/etc/agent-env/monitoring-admin.key`）が必要です。
 - 監視が止まっていても、エージェントと llama-server はそのまま動きます（送れなかったデータは捨てられます）。
 - VictoriaMetrics と VictoriaLogs の無償版には長期サポート（LTS）が無く、修正は最新版でしか受け取れません。Renovate の更新 PR（週 1 回、公開から 3 日後）は保存形式に関わるので自動ではマージされません。放置せずに確認してマージしてください。
@@ -306,7 +305,7 @@ Anthropic と Claude のブログの新しい記事を探し、本文をロー�
   ```
 
   ファイルが無いか空のあいだ、Alertmanager は起動せず、bootstrap は警告を出します。
-- システムのログ（journald）は、Claude Code と Codex のログとは別の VictoriaLogs（`agent-env-victorialogs-system.service`、90 日・上限 5GiB）に、systemd-journal-upload で送ります。指標も、アラートには画面用とは別の VictoriaMetrics（`agent-env-victoriametrics-system.service`）を使います。画面用は Claude Code と Codex から指標を受け取るので、エージェントも任意の指標を書き込めるためです。
+- システムのログ（journald）は、Claude Code のログとは別の VictoriaLogs（`agent-env-victorialogs-system.service`、90 日・上限 5GiB）に、systemd-journal-upload で送ります。指標も、アラートには画面用とは別の VictoriaMetrics（`agent-env-victoriametrics-system.service`）を使います。画面用は Claude Code から指標を受け取るので、エージェントも任意の指標を書き込めるためです。
 - これらとアラートの仕組み（vmalert、Alertmanager）には、エージェント（`agent` と `llama`）から接続できないようにしています（`system/network/egress.nft`）。アラートの判定に偽の指標を混ぜられたり、通知を止められたり（Alertmanager の silence）、owner が実行したコマンド（sudo のログ）などを含むログを読まれたりしないためです。同じ理由で、これらは 1024 番未満のポートで待ち受け、エージェントが先に同じポートで待ち受けて成りすますこともできないようにしています（1024 番未満は root などしか確保できません）。
 - エージェントも sshd や sudo のふりをしたログを書けます（`logger -t sshd` など）。アラートの条件では、ログを書いたプロセスのユーザーと実行ファイル（journald が付ける `_UID`、`_EXE`）で発信元を確かめ、偽のログでは通知されないようにしています。
 - ログを調べるときは `ssh -N -L 9429:127.0.0.1:942 agent-box` を実行したまま http://localhost:9429/select/vmui/ を、通知の状態や一時的な停止（silence）は `ssh -N -L 9093:127.0.0.1:909 agent-box` を実行したまま http://localhost:9093/ を開きます。

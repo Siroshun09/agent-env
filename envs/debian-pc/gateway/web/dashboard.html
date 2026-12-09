@@ -133,9 +133,7 @@ section:first-child > h2 { margin-top: 0; }
       {"name": "コミット", "perHour": true, "expr": "sum(sum_over_time({__name__=~\"claude_code_commit_count.*\"}[1i]))"},
       {"name": "PR", "perHour": true, "expr": "sum(sum_over_time({__name__=~\"claude_code_pull_request_count.*\"}[1i]))"}]},
     {"title": "Claude Code の編集の許可", "unit": "回/時", "series": [
-      {"name": "{{decision}}", "perHour": true, "expr": "sum by (decision) (sum_over_time(claude_code_code_edit_tool_decision_total[1i]))"}]},
-    {"title": "Codex のリクエスト", "unit": "回/時", "series": [
-      {"name": "{{model}}", "perHour": true, "expr": "sum by (model) (increase(codex_api_request_total[1i]))"}]}
+      {"name": "{{decision}}", "perHour": true, "expr": "sum by (decision) (sum_over_time(claude_code_code_edit_tool_decision_total[1i]))"}]}
   ]},
   {"tab": "エージェント", "section": "Claude Code のイベント", "panels": [
     {"title": "ツールの実行", "unit": "回/時", "buckets": 60, "series": [
