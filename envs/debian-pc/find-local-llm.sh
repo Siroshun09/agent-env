@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # この PC で動かせそうな新しいローカル LLM（GGUF）を、Hugging Face で機械的に探す。
-# /find-local-llm スキルが実行する。結果は環境の 1 行と候補の表（Markdown）を標準出力に書く。
+# PC で実行する（envs/debian-pc/find-local-llm.sh）。結果は環境の 1 行と候補の表（Markdown）を標準出力に書く。
 #
 # 候補の選び方:
 #   - AUTHORS が直近 DAYS 日に公開した GGUF のリポジトリ（文章か画像からの文章の生成）を取る
@@ -18,7 +18,7 @@ RESERVE_GIB="${RESERVE_GIB:-16}" # OS・エージェント・ビルドに残す�
 QUANTS='["UD-Q4_K_XL","Q4_K_M","UD-Q4_K_M","MXFP4","Q4_K_S","IQ4_XS","Q4_0"]'
 MODELS_DIR=/var/lib/llama/models
 # 今使っているモデルの判定に使う（リポジトリの中の設定）
-TOOLS_CONF="$(dirname "$0")/../../../envs/debian-pc/tools.conf"
+TOOLS_CONF="$(dirname "$0")/tools.conf"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT

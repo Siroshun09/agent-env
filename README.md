@@ -36,6 +36,7 @@ envs/debian-pc/                Debian 13 の実 PC
   apply.sh                     main の変更を、確認・承認したうえで PC に反映する
   packages.txt                 インストールするパッケージ
   automations.conf             定期実行する処理（automations/）の一覧と時刻
+  find-local-llm.sh            新しいローカル LLM を探し、この PC で動かせるかを表示する
   tools.conf                   apt で入らないツール（ttyd、llama.cpp、ゲートウェイ、webfetch、tmux-viewer など）とローカル LLM のモデルのバージョンとハッシュ
   gateway/                     Mac のブラウザから PC 内の画面を開くための入口（Go）と、一覧・監視の概要のページ
   webfetch/                    ローカル LLM のチャットから Web のページを読むツール（MCP サーバー。Go）
@@ -45,7 +46,6 @@ tools/                         環境に依存しないツール（Go。環境�
   tmux-viewer/                 tmux のペインの内容を、読むだけのテキストのページとして返す（スマホで選んでコピーするため）
 automations/                   agent ユーザーで定期実行する処理（<名前>/run。環境の automations.conf で登録する）
   anthropic-blog/              Anthropic と Claude のブログの新しい記事を、ローカル LLM で日本語に要約して Discord のフォーラムに送る
-.claude/skills/find-local-llm/  新しいローカル LLM を探し、この PC で動かせるかを表示する Claude Code のスキル
 .github/workflows/             CI（静的検査、ISO のビルド、bootstrap と apply.sh のテスト、Go のツールのテスト、Debian の未修正の CVE）
 ```
 
@@ -205,7 +205,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 - Claude Code には、ローカル LLM を使う場面を指示しています（`envs/debian-pc/system/agents/instructions.md`）。外に出したくないデータの処理、大量のテキストの下処理、意味での検索などで使い、コードの設計や実装など品質が重要な作業には使いません。ローカル LLM が動いていないときは、外に出したくないデータを自分で読まずに止まり、ユーザーに伝えるよう指示しています（指示なので強制ではありません）。管理者用の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）として読みます。
   - 文章の処理には `local-llm` コマンドを使うよう指示しています。この指示は毎回のリクエストに含まれるので短くしています。画像、埋め込み、入力の上限などの詳細（`agents/local-llm.md`、PC では `/etc/agent-env/local-llm.md`）は、必要なときにエージェントが読みます。
 - モデルを追加・削除するときは、`tools.conf` の `LLAMA_FILES`、`system/llama-models.ini` を書き換えます。`tools.conf` から消したファイルは、次の bootstrap で消えます。モデルは / （128GB）に置くので、合計サイズに注意してください。
-- 新しいモデルを探すときは、PC で Claude Code を起動して `/find-local-llm` を実行します。主要な配布元（unsloth、ggml-org、lmstudio-community）が直近 60 日に公開した GGUF を Hugging Face から機械的に集め、その場で取った GPU・メモリ・ディスク・llama.cpp の版から導入できるかを判定します（`.claude/skills/find-local-llm/scan.sh`）。表もスクリプトが作り、スキルはそれをそのまま表示します（LLM は解釈に使いません）。判定はファイルの大きさとアーキテクチャの対応だけによる目安です。
+- 新しいモデルを探すときは、PC で `envs/debian-pc/find-local-llm.sh` を実行します。主要な配布元（unsloth、ggml-org、lmstudio-community）が直近 60 日に公開した GGUF を Hugging Face から機械的に集め、その場で取った GPU・メモリ・ディスク・llama.cpp の版から導入できるかを判定して、表（Markdown）で表示します。判定はファイルの大きさとアーキテクチャの対応だけによる目安です。
 - llama.cpp は毎日リリースされるので、Renovate の更新 PR は週 1 回です。バージョンと SHA256（GitHub がリリースの添付ファイルごとに公開している値）を一緒に更新します。
 
 ## 定期実行
