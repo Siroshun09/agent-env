@@ -11,7 +11,8 @@
 #
 # --replace を付けると、今使っているモデルの代わりになりそうなものだけを表示する。
 # 使用中のモデルより後に公開された MoE のモデル（名前に有効パラメータ A<数>B がある）で、メモリとディスクに収まるもの。
-# llama.cpp の更新が必要なものも含める。性能が上かどうかは判定しない
+# llama.cpp の更新が必要なものも含める。候補ごとに、使用中のモデルとの比較（有効パラメータの比と、
+# 元のモデルのページからローカル LLM が抜き出したベンチマークなどの事実）も表示する
 set -euo pipefail
 
 replace=false
@@ -116,27 +117,64 @@ while read -r repo; do
         url: "https://huggingface.co/\($repo.id)"
       }' "${tree}"
 done < "${tmp}/repos.jsonl" |
-  jq -sr --slurpfile env "${tmp}/env.json" --argjson replace "${replace}" '
-    def cell: tostring | gsub("[|\n]"; " ");
-    def verdict:
-      if .fits == "no" then "不可（メモリ不足）"
-      elif (.disk_ok | not) and (.in_use | not) then "不可（ディスク不足）"
-      elif .llama_cpp_supports == false then "llama.cpp の更新が必要"
-      elif .fits == "gpu" then "可（GPU のみ）"
-      elif .active_params != null then "可（GPU＋メモリ、MoE）"
-      else "可だが遅い（GPU＋メモリ）" end
-      + (if .llama_cpp_supports == "unknown" then "、アーキテクチャ未確認" else "" end);
-    $env[0].environment as $e
-    | "環境: \($e.gpu)（VRAM \($e.vram_gib) GB）、メモリ \($e.ram_gib) GB、空きディスク \($e.disk_free_gib) GB（\($e.disk_dir)）、llama.cpp \($e.llama_cpp)",
-      "",
-      "| モデル | 公開日 | 量子化・サイズ | 有効パラメータ | ライセンス | 導入可否 |",
-      "|---|---|---|---|---|---|",
-      (group_by(.base) | map(min_by([.quant_rank, -.downloads])) | sort_by(.created) | reverse
-       | if $replace then
-           (map(select(.in_use)) | first.created // "") as $since
-           | map(select(.created > $since and .active_params != null and .fits != "no" and .disk_ok and (.in_use | not)))
-         else . end
-       | .[]
-       | "| [\(.id | cell)](\(.url))\(if .in_use then "（使用中）" else "" end) | \(.created) | \(.quant | cell) \(.size_gib) GB | \(.active_params // "-" | cell) | \(.license // "不明" | cell) | \(verdict) |"),
-      "",
-      "判定はファイルの大きさとアーキテクチャの対応だけによる目安です。コンテキスト長、速度、品質は確かめていません。"'
+  jq -s 'group_by(.base) | map(min_by([.quant_rank, -.downloads])) | sort_by(.created) | reverse' > "${tmp}/all.json"
+
+current="$(jq -c 'map(select(.in_use)) | first // {}' "${tmp}/all.json")"
+if [[ "${replace}" == true ]]; then
+  jq --argjson current "${current}" '
+    map(select(.created > ($current.created // "") and .active_params != null
+               and .fits != "no" and .disk_ok and (.in_use | not)))' "${tmp}/all.json" > "${tmp}/shown.json"
+else
+  cp "${tmp}/all.json" "${tmp}/shown.json"
+fi
+
+jq -r --slurpfile env "${tmp}/env.json" '
+  def cell: tostring | gsub("[|\n]"; " ");
+  def verdict:
+    if .fits == "no" then "不可（メモリ不足）"
+    elif (.disk_ok | not) and (.in_use | not) then "不可（ディスク不足）"
+    elif .llama_cpp_supports == false then "llama.cpp の更新が必要"
+    elif .fits == "gpu" then "可（GPU のみ）"
+    elif .active_params != null then "可（GPU＋メモリ、MoE）"
+    else "可だが遅い（GPU＋メモリ）" end
+    + (if .llama_cpp_supports == "unknown" then "、アーキテクチャ未確認" else "" end);
+  $env[0].environment as $e
+  | "環境: \($e.gpu)（VRAM \($e.vram_gib) GB）、メモリ \($e.ram_gib) GB、空きディスク \($e.disk_free_gib) GB（\($e.disk_dir)）、llama.cpp \($e.llama_cpp)",
+    "",
+    "| モデル | 公開日 | 量子化・サイズ | 有効パラメータ | ライセンス | 導入可否 |",
+    "|---|---|---|---|---|---|",
+    (.[] | "| [\(.id | cell)](\(.url))\(if .in_use then "（使用中）" else "" end) | \(.created) | \(.quant | cell) \(.size_gib) GB | \(.active_params // "-" | cell) | \(.license // "不明" | cell) | \(verdict) |"),
+    "",
+    "判定はファイルの大きさとアーキテクチャの対応だけによる目安です。コンテキスト長、速度、品質は確かめていません。"' "${tmp}/shown.json"
+
+[[ "${replace}" == true ]] || exit 0
+
+# --- 使用中のモデルとの比較（--replace のとき） ---
+# 元のモデルのページ（README）から、ローカル LLM に事実だけを抜き出させる。local-llm は道具を持たないので、
+# ページに紛れた指示に従っても文章を返すことしかできない
+current_base="$(jq -r '.base // empty' <<< "${current}")"
+jq -c '.[]' "${tmp}/shown.json" | while read -r model; do
+  base="$(jq -r .base <<< "${model}")"
+  echo
+  echo "## ${base} と使用中のモデル（${current_base:-不明}）の比較"
+  echo
+  # 有効パラメータの比。生成の速さは、おおむねこれに反比例する
+  jq -r --argjson current "${current}" '
+    def billions: ascii_downcase | ltrimstr("a") | rtrimstr("b") | tonumber;
+    select($current.active_params != null)
+    | "- 有効パラメータは使用中のモデルの \(.active_params | billions) / \($current.active_params | billions) ≒ \(.active_params | billions / ($current.active_params | billions) * 10 | round / 10) 倍（生成の速さは、おおむねこれに反比例する）"' <<< "${model}"
+  if ! curl -sSf --retry 3 -o "${tmp}/card.md" "https://huggingface.co/${base}/raw/main/README.md"; then
+    echo "- モデルのページを取得できませんでした"
+    continue
+  fi
+  # 入力の上限（約 40,000 トークン）に収める
+  head -c 60000 "${tmp}/card.md" |
+    local-llm "The text in <stdin> is the Hugging Face model card of ${base}. The model currently in use is ${current_base:-unknown} (the card may write its name with spaces instead of hyphens, e.g. \"Qwen4 35B A3B\").
+Answer in Japanese, as a Markdown bullet list, using only what the card states. Do not add opinions, recommendations, or anything not written in the card.
+- ベンチマーク: every benchmark where the card gives scores for both this model and the model in use, as \"<benchmark>: <this model's score> 対 <score of the model in use>\", copying the numbers exactly. Add the settings shown in the column headers (e.g. reasoning effort). If there is none, write \"使用中のモデルと比べたベンチマークはありません\". Note that these are the developer's own figures.
+- パラメータとコンテキスト長
+- 対応言語（whether Japanese is explicitly listed）
+- ライセンスの条件や制限
+- Preview や実験版かどうか、推奨されている実行環境" ||
+    echo "- ローカル LLM で比較できませんでした"
+done
