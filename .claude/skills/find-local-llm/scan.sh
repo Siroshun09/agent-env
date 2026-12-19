@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # この PC で動かせそうな新しいローカル LLM（GGUF）を、Hugging Face で機械的に探す。
-# /find-local-llm スキルが実行する。結果は「環境」と「候補」の 2 つの JSON を標準出力に書く。
+# /find-local-llm スキルが実行する。結果は環境の 1 行と候補の表（Markdown）を標準出力に書く。
 #
 # 候補の選び方:
 #   - AUTHORS が直近 DAYS 日に公開した GGUF のリポジトリ（文章か画像からの文章の生成）を取る
@@ -48,7 +48,10 @@ jq -n --arg gpu "${gpu}" --argjson vram_mib "${vram_mib}" --argjson ram "${ram_b
     reserve_gib: $reserve, disk_free_gib: ($disk | gib), disk_dir: $disk_dir,
     llama_cpp: (if $llama == "" then "not installed" else $llama end)
   }}' > "${tmp}/env.json"
-cat "${tmp}/env.json"
+if [[ "${gpu}" == none || -z "${llama_version}" ]]; then
+  echo "この PC には GPU か llama.cpp がありません。ローカル LLM を動かしている PC で実行してください" >&2
+  exit 1
+fi
 
 # --- 候補 ---
 for author in ${AUTHORS}; do
@@ -99,4 +102,22 @@ while read -r repo; do
         url: "https://huggingface.co/\($repo.id)"
       }' "${tree}"
 done < "${tmp}/repos.jsonl" |
-  jq -s '{candidates: group_by(.base) | map(min_by([.quant_rank, -.downloads]) | del(.quant_rank)) | sort_by(.created) | reverse}'
+  jq -sr --slurpfile env "${tmp}/env.json" '
+    def cell: tostring | gsub("[|\n]"; " ");
+    def verdict:
+      if .fits == "no" then "不可（メモリ不足）"
+      elif (.disk_ok | not) and (.in_use | not) then "不可（ディスク不足）"
+      elif .llama_cpp_supports == false then "llama.cpp の更新が必要"
+      elif .fits == "gpu" then "可（GPU のみ）"
+      elif .active_params != null then "可（GPU＋メモリ、MoE）"
+      else "可だが遅い（GPU＋メモリ）" end
+      + (if .llama_cpp_supports == "unknown" then "、アーキテクチャ未確認" else "" end);
+    $env[0].environment as $e
+    | "環境: \($e.gpu)（VRAM \($e.vram_gib) GB）、メモリ \($e.ram_gib) GB、空きディスク \($e.disk_free_gib) GB（\($e.disk_dir)）、llama.cpp \($e.llama_cpp)",
+      "",
+      "| モデル | 公開日 | 量子化・サイズ | 有効パラメータ | ライセンス | 導入可否 |",
+      "|---|---|---|---|---|---|",
+      (group_by(.base) | map(min_by([.quant_rank, -.downloads])) | sort_by(.created) | reverse | .[]
+       | "| [\(.id | cell)](\(.url))\(if .in_use then "（使用中）" else "" end) | \(.created) | \(.quant | cell) \(.size_gib) GB | \(.active_params // "-" | cell) | \(.license // "不明" | cell) | \(verdict) |"),
+      "",
+      "判定はファイルの大きさとアーキテクチャの対応だけによる目安です。コンテキスト長、速度、品質は確かめていません。"'
