@@ -205,7 +205,7 @@ NVIDIA の GPU がある PC では、llama.cpp の `llama-server` がサービ�
 - Claude Code には、ローカル LLM を使う場面を指示しています（`envs/debian-pc/system/agents/instructions.md`）。外に出したくないデータの処理、大量のテキストの下処理、意味での検索などで使い、コードの設計や実装など品質が重要な作業には使いません。ローカル LLM が動いていないときは、外に出したくないデータを自分で読まずに止まり、ユーザーに伝えるよう指示しています（指示なので強制ではありません）。管理者用の CLAUDE.md（`/etc/claude-code/CLAUDE.md`）として読みます。
   - 文章の処理には `local-llm` コマンドを使うよう指示しています。この指示は毎回のリクエストに含まれるので短くしています。画像、埋め込み、入力の上限などの詳細（`agents/local-llm.md`、PC では `/etc/agent-env/local-llm.md`）は、必要なときにエージェントが読みます。
 - モデルを追加・削除するときは、`tools.conf` の `LLAMA_FILES`、`system/llama-models.ini` を書き換えます。`tools.conf` から消したファイルは、次の bootstrap で消えます。モデルは / （128GB）に置くので、合計サイズに注意してください。
-- 新しいモデルを探すときは、PC で `envs/debian-pc/find-local-llm.sh` を実行します。主要な配布元（unsloth、ggml-org、lmstudio-community）が直近 60 日に公開した GGUF を Hugging Face から機械的に集め、その場で取った GPU・メモリ・ディスク・llama.cpp の版から導入できるかを判定して、表（Markdown）で表示します。判定はファイルの大きさとアーキテクチャの対応だけによる目安です。
+- 新しいモデルを探すときは、PC で `envs/debian-pc/find-local-llm.sh` を実行します。主要な配布元（unsloth、ggml-org、lmstudio-community）が直近 60 日に公開した GGUF を Hugging Face から機械的に集め、その場で取った GPU・メモリ・ディスク・llama.cpp の版から導入できるかを判定して、表（Markdown）で表示します。`--replace` を付けると、使用中のモデルより新しい MoE のモデルで、メモリとディスクに収まるもの（llama.cpp の更新が必要なものを含む）だけに絞り、候補ごとに使用中のモデルとの比較も表示します。比較は、有効パラメータの比（生成の速さの目安）と、元のモデルのページからローカル LLM（`local-llm`）が抜き出した事実（使用中のモデルと並べたベンチマーク、対応言語、ライセンスの条件、Preview かどうかなど）です。ベンチマークは開発元が公表した値で、ローカル LLM が書き写すので、判断の前にページで確かめてください。判定はファイルの大きさとアーキテクチャの対応だけによる目安です。
 - llama.cpp は毎日リリースされるので、Renovate の更新 PR は週 1 回です。バージョンと SHA256（GitHub がリリースの添付ファイルごとに公開している値）を一緒に更新します。
 
 ## 定期実行
