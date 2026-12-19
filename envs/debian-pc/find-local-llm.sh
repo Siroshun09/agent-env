@@ -8,7 +8,21 @@
 #   - 元のモデル（base_model）ごとに、量子化が QUANTS の前のほうで、ダウンロード数が多いリポジトリを 1 つ残す
 #   - 導入できるかは、大きさに 1 割の余裕を足したものが VRAM と、VRAM＋メモリ−RESERVE_GIB に収まるかで判定する
 #   - アーキテクチャは、今の llama.cpp の版のソース（src/llama-arch.cpp）に名前があるかで確認する
+#
+# --replace を付けると、今使っているモデルの代わりになりそうなものだけを表示する。
+# 使用中のモデルより後に公開された MoE のモデル（名前に有効パラメータ A<数>B がある）で、メモリとディスクに収まるもの。
+# llama.cpp の更新が必要なものも含める。性能が上かどうかは判定しない
 set -euo pipefail
+
+replace=false
+case "${1:-}" in
+  "") ;;
+  --replace) replace=true ;;
+  *)
+    echo "usage: $0 [--replace]" >&2
+    exit 2
+    ;;
+esac
 
 DAYS="${DAYS:-60}"
 PER_AUTHOR=30
@@ -102,7 +116,7 @@ while read -r repo; do
         url: "https://huggingface.co/\($repo.id)"
       }' "${tree}"
 done < "${tmp}/repos.jsonl" |
-  jq -sr --slurpfile env "${tmp}/env.json" '
+  jq -sr --slurpfile env "${tmp}/env.json" --argjson replace "${replace}" '
     def cell: tostring | gsub("[|\n]"; " ");
     def verdict:
       if .fits == "no" then "不可（メモリ不足）"
@@ -117,7 +131,12 @@ done < "${tmp}/repos.jsonl" |
       "",
       "| モデル | 公開日 | 量子化・サイズ | 有効パラメータ | ライセンス | 導入可否 |",
       "|---|---|---|---|---|---|",
-      (group_by(.base) | map(min_by([.quant_rank, -.downloads])) | sort_by(.created) | reverse | .[]
+      (group_by(.base) | map(min_by([.quant_rank, -.downloads])) | sort_by(.created) | reverse
+       | if $replace then
+           (map(select(.in_use)) | first.created // "") as $since
+           | map(select(.created > $since and .active_params != null and .fits != "no" and .disk_ok and (.in_use | not)))
+         else . end
+       | .[]
        | "| [\(.id | cell)](\(.url))\(if .in_use then "（使用中）" else "" end) | \(.created) | \(.quant | cell) \(.size_gib) GB | \(.active_params // "-" | cell) | \(.license // "不明" | cell) | \(verdict) |"),
       "",
       "判定はファイルの大きさとアーキテクチャの対応だけによる目安です。コンテキスト長、速度、品質は確かめていません。"'
