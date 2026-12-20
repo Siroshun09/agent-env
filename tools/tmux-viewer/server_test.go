@@ -36,7 +36,7 @@ func get(t *testing.T, tmux *fakeTmux, path string) (*http.Response, string) {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.SetBasicAuth("agent", "secret")
 	rec := httptest.NewRecorder()
-	newHandler(tmux.run, "agent", "secret").ServeHTTP(rec, req)
+	newHandler(tmux.run, "main", "agent", "secret").ServeHTTP(rec, req)
 	return rec.Result(), rec.Body.String()
 }
 
@@ -59,7 +59,7 @@ func TestAuth(t *testing.T) {
 				req.SetBasicAuth(tt.user, tt.pass)
 			}
 			rec := httptest.NewRecorder()
-			newHandler(tmux.run, "agent", "secret").ServeHTTP(rec, req)
+			newHandler(tmux.run, "main", "agent", "secret").ServeHTTP(rec, req)
 			if rec.Code != tt.want {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
@@ -124,6 +124,32 @@ func TestPane(t *testing.T) {
 	}
 }
 
+// TestCurrent は、/view/current.txt がセッションの選ばれているペインの内容を、テキストのまま返すことを確かめる
+func TestCurrent(t *testing.T) {
+	tmux := &fakeTmux{panes: testPanes}
+	res, body := get(t, tmux, "/view/current.txt")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	want := [][]string{{"capture-pane", "-p", "-J", "-S", "-2000", "-t", "main:"}}
+	if !slices.EqualFunc(tmux.calls, want, slices.Equal) {
+		t.Errorf("tmux の引数 = %q, want %q", tmux.calls, want)
+	}
+	if got := res.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q", got)
+	}
+	if body != "$ echo '<script>'\n<script>" {
+		t.Errorf("body = %q", body)
+	}
+}
+
+func TestCurrentNoServer(t *testing.T) {
+	res, _ := get(t, &fakeTmux{err: errNoServer}, "/view/current.txt")
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d", res.StatusCode)
+	}
+}
+
 // TestPaneNotFound は、一覧に無いペインは 404 にし、tmux に渡さないことを確かめる
 func TestPaneNotFound(t *testing.T) {
 	for _, path := range []string{"/view/9", "/view/abc", "/view/%253", "/view/-3", "/view/+3"} {
@@ -146,7 +172,7 @@ func TestReadOnly(t *testing.T) {
 		req := httptest.NewRequest(method, "/view/3", nil)
 		req.SetBasicAuth("agent", "secret")
 		rec := httptest.NewRecorder()
-		newHandler((&fakeTmux{panes: testPanes}).run, "agent", "secret").ServeHTTP(rec, req)
+		newHandler((&fakeTmux{panes: testPanes}).run, "main", "agent", "secret").ServeHTTP(rec, req)
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s: status = %d", method, rec.Code)
 		}

@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -17,18 +18,21 @@ var pageHTML string
 
 var pages = template.Must(template.New("").Parse(pageHTML))
 
-// newHandler は、ペインの一覧（/view/）と、ペインの内容（/view/<番号>）を返すハンドラーを返す。
-// どちらも GET だけで、tmux の状態は変えない
-func newHandler(tmux tmuxFunc, user, password string) http.Handler {
-	s := &server{tmux: tmux}
+// newHandler は、ペインの一覧（/view/）と、ペインの内容（/view/<番号>）のページと、
+// セッション session の選ばれているペインの内容のテキスト（/view/current.txt。ブラウザの端末の画面が読む）を返すハンドラーを返す。
+// どれも GET だけで、tmux の状態は変えない
+func newHandler(tmux tmuxFunc, session, user, password string) http.Handler {
+	s := &server{tmux: tmux, session: session}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /view/{$}", s.list)
+	mux.HandleFunc("GET /view/current.txt", s.current)
 	mux.HandleFunc("GET /view/{num}", s.pane)
 	return protect(basicAuth(user, password, mux))
 }
 
 type server struct {
-	tmux tmuxFunc
+	tmux    tmuxFunc
+	session string
 }
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +64,21 @@ func (s *server) pane(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, http.StatusOK, "pane", map[string]any{"Pane": p, "Content": content, "Time": time.Now().Format("15:04:05")})
+}
+
+func (s *server) current(w http.ResponseWriter, r *http.Request) {
+	// 対象「<セッション>:」は、そのセッションの選ばれているウィンドウの、選ばれているペインを指す
+	content, err := capturePane(r.Context(), s.tmux, s.session+":")
+	if errors.Is(err, errNoServer) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, content) // 書き込めなくても（ブラウザが先に切断したなど）、できることはない
 }
 
 // render はテンプレート name でページを返す

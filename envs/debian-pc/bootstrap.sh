@@ -70,6 +70,37 @@ if [[ "$(sha256sum /usr/local/bin/ttyd 2>/dev/null | cut -d' ' -f1)" != "${TTYD_
   rm -rf "${tmp}"
 fi
 
+log "ブラウザの端末の画面"
+# system/terminal/index.html の「@@include <名前>@@」の行を、xterm.js の npm のパッケージのファイルに置き換えて置く。
+# ttyd はページをリクエストのたびに読むので、置き換えれば次に開いたときから使われる
+tmp="$(mktemp -d)"
+# fetch_npm <パッケージ名> <版> <integrity> <取り出すファイル>...（package/<ディレクトリ>/<名前> を ${tmp}/<名前> に取り出す）
+fetch_npm() {
+  local name="$1" version="$2" integrity="$3"
+  shift 3
+  curl -fsSL -o "${tmp}/pkg.tgz" "https://registry.npmjs.org/${name}/-/${name#*/}-${version}.tgz"
+  if [[ "sha512-$(openssl dgst -sha512 -binary "${tmp}/pkg.tgz" | base64 -w0)" != "${integrity}" ]]; then
+    echo "${name} ${version} の integrity が tools.conf と一致しません" >&2
+    return 1
+  fi
+  tar -xzf "${tmp}/pkg.tgz" -C "${tmp}" --strip-components=2 "$@"
+}
+fetch_npm @xterm/xterm "${XTERM_VERSION}" "${XTERM_INTEGRITY}" package/lib/xterm.js package/css/xterm.css
+fetch_npm @xterm/addon-fit "${XTERM_ADDON_FIT_VERSION}" "${XTERM_ADDON_FIT_INTEGRITY}" package/lib/addon-fit.js
+fetch_npm @xterm/addon-unicode11 "${XTERM_ADDON_UNICODE11_VERSION}" "${XTERM_ADDON_UNICODE11_INTEGRITY}" package/lib/addon-unicode11.js
+awk -v dir="${tmp}" '
+  /^@@include [^ ]+@@$/ {
+    file = dir "/" substr($2, 1, length($2) - 2)
+    if ((getline line < file) <= 0) { print "読めません: " file > "/dev/stderr"; exit 1 }
+    do print line; while ((getline line < file) > 0)
+    close(file)
+    next
+  }
+  { print }' "${ENV_DIR}/system/terminal/index.html" > "${tmp}/terminal.html"
+install -d -m 0755 /usr/local/share/agent-env
+install -m 0644 "${tmp}/terminal.html" /usr/local/share/agent-env/terminal.html
+rm -rf "${tmp}"
+
 log "エージェントのツールの管理者用設定"
 # ユーザー・プロジェクトの設定より優先される。root 所有なので agent ユーザーは変更できない
 install -d -m 0755 /etc/claude-code

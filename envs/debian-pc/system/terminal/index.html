@@ -1,0 +1,305 @@
+<!doctype html>
+<!--
+  ブラウザの端末の画面（ttyd の -I で、ttyd の標準の画面の代わりに返す）。
+  bootstrap.sh が、@@include <名前>@@ の行を xterm.js の配布物の中身に置き換えて /usr/local/share/agent-env/terminal.html に置く。
+  外部のサイトからは何も読み込まない（読み込み元が改ざんされると、端末を操作されるため）。
+
+  ttyd とのやり取り（ttyd 1.7 の WebSocket。サブプロトコル tty）:
+    - /token で認証のトークンを受け取り、接続したら最初に {"AuthToken", "columns", "rows"} を送る
+    - 送る: "0" + 入力、"1" + {"columns", "rows"}（大きさの変更）、"2"（出力を止める）、"3"（再開する）
+    - 受け取る: "0" + 出力、"1" + ウィンドウのタイトル、"2" + 設定（使わない）
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>端末</title>
+<style>
+@@include xterm.css@@
+:root { --bg: #282a36; --fg: #f8f8f2; --bar: #1e1f29; --btn: #44475a; --accent: #bd93f9; --muted: #6272a4; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+#app { display: flex; flex-direction: column; height: 100%; }
+#term { flex: 1; min-height: 0; padding: 2px 0 0 4px; }
+.bar { display: flex; gap: 4px; padding: 4px; overflow-x: auto; background: var(--bar); scrollbar-width: none; }
+.bar button { flex: none; min-width: 40px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--btn); color: var(--fg); font: inherit; touch-action: manipulation; }
+.bar button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
+.bar .sep { flex: none; width: 8px; }
+/* キーのバーは、画面をタッチして操作する端末（スマホなど）でだけ表示する */
+#keys { display: none; }
+@media (pointer: coarse) { #keys { display: flex; } }
+.overlay { position: fixed; inset: 0; z-index: 10; display: none; flex-direction: column; background: var(--bg); }
+.overlay.open { display: flex; }
+#history pre { flex: 1; margin: 0; padding: 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.4 ui-monospace, Menlo, monospace; -webkit-user-select: text; user-select: text; }
+#history header { display: flex; gap: 8px; align-items: center; }
+#history header span { flex: 1; color: var(--muted); }
+#notice { position: fixed; left: 50%; top: 40%; z-index: 20; display: none; transform: translateX(-50%); padding: 12px 16px; border-radius: 8px; background: var(--btn); text-align: center; }
+#notice.open { display: block; }
+#notice button { margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="term"></div>
+  <div class="bar" id="tools">
+    <button data-action="history">履歴</button>
+    <button data-action="paste">貼り付け</button>
+    <span class="sep"></span>
+    <button data-key="window-prev" title="前のウィンドウ">◀ 窓</button>
+    <button data-key="window-next" title="次のウィンドウ">窓 ▶</button>
+    <button data-key="pane-next" title="次のペイン">ペイン</button>
+    <button data-key="pane-zoom" title="ペインを拡大・元に戻す">拡大</button>
+    <button data-key="window-new" title="新しいウィンドウ">＋窓</button>
+  </div>
+  <div class="bar" id="keys">
+    <button data-key="esc">Esc</button>
+    <button data-key="tab">Tab</button>
+    <button data-key="shift-tab">⇧Tab</button>
+    <button data-action="ctrl" aria-pressed="false">Ctrl</button>
+    <button data-key="ctrl-c">^C</button>
+    <button data-key="up">↑</button>
+    <button data-key="down">↓</button>
+    <button data-key="left">←</button>
+    <button data-key="right">→</button>
+    <button data-key="|">|</button>
+    <button data-key="/">/</button>
+    <button data-key="-">-</button>
+    <button data-key="~">~</button>
+  </div>
+</div>
+
+<div class="overlay" id="history">
+  <header class="bar">
+    <button data-action="close">閉じる</button>
+    <button data-action="reload">更新</button>
+    <span id="history-time"></span>
+  </header>
+  <pre id="history-text"></pre>
+</div>
+
+<div id="notice"><div id="notice-text"></div><button data-action="reconnect">再接続</button></div>
+
+<script>
+@@include xterm.js@@
+</script>
+<script>
+@@include addon-fit.js@@
+</script>
+<script>
+@@include addon-unicode11.js@@
+</script>
+<script>
+"use strict";
+
+// ボタン（data-key）で送るキー。記号のボタンは、その文字をそのまま送る
+const KEYS = {
+  // tmux の既定のキー（プレフィックス Ctrl+B）
+  "window-prev": "\x02p",
+  "window-next": "\x02n",
+  "pane-next": "\x02o",
+  "pane-zoom": "\x02z",
+  "window-new": "\x02c",
+  esc: "\x1b",
+  tab: "\t",
+  "shift-tab": "\x1b[Z",
+  "ctrl-c": "\x03",
+  up: "\x1b[A",
+  down: "\x1b[B",
+  left: "\x1b[D",
+  right: "\x1b[C",
+};
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const $ = (id) => document.getElementById(id);
+
+const term = new Terminal({
+  allowProposedApi: true, // Unicode 11 の文字幅（絵文字など）を使うため
+  fontFamily: 'Menlo, ui-monospace, "DejaVu Sans Mono", monospace',
+  fontSize: matchMedia("(pointer: coarse)").matches ? 12 : 14,
+  // tmux がマウスを使っていても、Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択できる
+  macOptionClickForcesSelection: true,
+  scrollback: 1000,
+  theme: { background: "#282a36", foreground: "#f8f8f2", cursor: "#f8f8f2", selectionBackground: "#44475a" },
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.loadAddon(new Unicode11Addon.Unicode11Addon());
+term.unicode.activeVersion = "11";
+term.open($("term"));
+
+let socket = null;
+
+function send(text) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(encoder.encode("0" + text));
+  }
+}
+
+function sendSize() {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(encoder.encode("1" + JSON.stringify({ columns: term.cols, rows: term.rows })));
+  }
+}
+
+// 出力が多いときは、描画が追いつくまで ttyd に出力を止めてもらう（ttyd の標準の画面と同じ値）
+const flow = { limit: 100000, highWater: 10, lowWater: 4, written: 0, pending: 0 };
+function write(data) {
+  flow.written += data.byteLength;
+  if (flow.written <= flow.limit) {
+    term.write(data);
+    return;
+  }
+  flow.written = 0;
+  flow.pending++;
+  if (flow.pending > flow.highWater) socket?.send(encoder.encode("2"));
+  term.write(data, () => {
+    flow.pending = Math.max(flow.pending - 1, 0);
+    if (flow.pending < flow.lowWater) socket?.send(encoder.encode("3"));
+  });
+}
+
+async function connect() {
+  showNotice("");
+  let token;
+  try {
+    const res = await fetch("/token", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    token = (await res.json()).token;
+  } catch (e) {
+    showNotice(`接続できませんでした（${e.message}）`);
+    return;
+  }
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${scheme}//${location.host}/ws`, ["tty"]);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    ws.send(encoder.encode(JSON.stringify({ AuthToken: token, columns: term.cols, rows: term.rows })));
+    flow.written = flow.pending = 0;
+    term.focus();
+  };
+  ws.onmessage = (event) => {
+    const data = new Uint8Array(event.data);
+    const body = data.subarray(1);
+    switch (String.fromCharCode(data[0])) {
+      case "0": write(body); break;
+      case "1": document.title = decoder.decode(body); break;
+    }
+  };
+  ws.onclose = () => {
+    if (socket === ws) showNotice("切断されました");
+  };
+  socket = ws;
+}
+
+function showNotice(text) {
+  $("notice-text").textContent = text;
+  $("notice").classList.toggle("open", text !== "");
+}
+
+// Ctrl ボタン: 次に入力した 1 文字を Ctrl と組み合わせる
+const ctrlButton = document.querySelector('[data-action="ctrl"]');
+let ctrl = false;
+function setCtrl(on) {
+  ctrl = on;
+  ctrlButton.setAttribute("aria-pressed", String(on));
+}
+term.onData((data) => {
+  if (ctrl && data.length === 1) {
+    const code = data.toUpperCase().charCodeAt(0);
+    if (code >= 0x40 && code <= 0x5f) data = String.fromCharCode(code & 0x1f); // Ctrl+@ 〜 Ctrl+_
+    setCtrl(false);
+  }
+  send(data);
+});
+term.onBinary((data) => {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(Uint8Array.from("0" + data, (c) => c.charCodeAt(0)));
+  }
+});
+
+// 選択した文字をクリップボードにコピーする
+term.onSelectionChange(() => {
+  const text = term.getSelection();
+  if (text === "") return;
+  navigator.clipboard?.writeText(text).catch(() => document.execCommand("copy"));
+});
+
+async function paste() {
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch {
+    // クリップボードを読めないブラウザ（http のページなど）では、入力してもらう
+    text = prompt("貼り付ける文字");
+  }
+  if (text) term.paste(text);
+  term.focus();
+}
+
+async function loadHistory() {
+  const pre = $("history-text");
+  try {
+    const res = await fetch("/view/current.txt", { cache: "no-store" });
+    if (res.status === 404) {
+      pre.textContent = "tmux が動いていないか、履歴を読む機能（tmux-viewer）が古い版です。";
+    } else if (!res.ok) {
+      pre.textContent = `読み込めませんでした（HTTP ${res.status}）`;
+    } else {
+      pre.textContent = await res.text();
+    }
+  } catch (e) {
+    pre.textContent = `読み込めませんでした（${e.message}）`;
+  }
+  $("history-time").textContent = `${new Date().toLocaleTimeString()} 時点`;
+  pre.scrollTop = pre.scrollHeight;
+}
+
+const actions = {
+  history: () => {
+    $("history").classList.add("open");
+    loadHistory();
+  },
+  close: () => {
+    $("history").classList.remove("open");
+    term.focus();
+  },
+  reload: loadHistory,
+  paste,
+  ctrl: () => setCtrl(!ctrl),
+  reconnect: connect,
+};
+
+for (const button of document.querySelectorAll("button")) {
+  // ボタンを押しても端末から入力先が外れない（スマホのキーボードが閉じない）ようにする
+  button.addEventListener("pointerdown", (e) => e.preventDefault());
+  button.addEventListener("click", () => {
+    const key = button.dataset.key;
+    if (key !== undefined) {
+      send(KEYS[key] ?? key);
+      return;
+    }
+    actions[button.dataset.action]();
+  });
+}
+
+// 画面の大きさに合わせる。スマホでキーボードが開いたときは、見えている部分（visualViewport）に合わせる
+function resize() {
+  const height = window.visualViewport?.height ?? window.innerHeight;
+  $("app").style.height = `${height}px`;
+  window.scrollTo(0, 0);
+  fit.fit();
+}
+term.onResize(sendSize);
+window.visualViewport?.addEventListener("resize", resize);
+window.addEventListener("resize", resize);
+
+// スマホではバックグラウンドで接続が切れるので、画面に戻ったときにつなぎ直す
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && socket?.readyState !== WebSocket.OPEN) connect();
+});
+
+resize();
+connect();
+</script>
+</body>
+</html>

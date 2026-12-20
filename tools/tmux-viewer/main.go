@@ -1,5 +1,7 @@
 // agent-env-tmux-viewer は、tmux のペインの内容を、読むだけのページ（テキスト）として返す。
 //
+// ブラウザの端末の画面も、/view/current.txt（選ばれているペインの内容のテキスト）を読んで、同じ画面の中に重ねて表示する。
+//
 // ブラウザの端末（ttyd）は画面を canvas に描くので、スマホでは文字を選んでコピーできない。
 // このページはペインの内容をただのテキストとして返すので、ブラウザの機能で選んでコピーできる。
 // 読むだけで、ペインに入力する機能は持たない。
@@ -21,6 +23,7 @@ import (
 func main() {
 	addr := flag.String("listen", "127.0.0.1:7682", "待ち受けるアドレス")
 	user := flag.String("user", "agent", "Basic 認証のユーザー名")
+	session := flag.String("session", "main", "ブラウザの端末（ttyd）が使う tmux のセッション（/view/current.txt で返す）")
 	flag.Parse()
 
 	// コマンドラインに出さないよう、環境変数で受け取る
@@ -31,7 +34,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           newHandler(runTmux, *user, password),
+		Handler:           newHandler(runTmux, *session, *user, password),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Printf("listening on %s", *addr)
