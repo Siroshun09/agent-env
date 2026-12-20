@@ -89,14 +89,18 @@ test "$(tn_code agent-box.example.ts.net:8443 /)" = 401
 test "$(tn_code agent-box.example.ts.net:8443 / -u "agent:${TERMINAL_PASSWORD}")" = 401
 test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}")" = 200
 # 端末の履歴（tmux-viewer）。ユニットの ExecStart をそのまま agent ユーザーで実行し、ブラウザの端末と同じパスワードを求めること。
-# 内容を返すこと（/view/current.txt）は、それを足した版のリリースを tools.conf に入れてから確かめる
+# ブラウザから接続していないので、端末の tmux のセッション（main）は目印を出すだけのものを作っておく
+(cd /home/agent/work && runuser -u agent -- tmux new-session -d -s main 'echo ci-view-marker; sleep 60')
 cmd="$(sed -n 's/^ExecStart=//p' /etc/systemd/system/agent-env-tmux-viewer.service)"
 (runuser -u agent -- env TERMINAL_PASSWORD="${TERMINAL_PASSWORD}" bash -c "timeout 60 ${cmd}" &)
 for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:7682/view/current.txt && break; sleep 1; done
 test "$(gw_code term.agent-box.localhost:8700 /view/current.txt)" = 401
 test "$(gw_code term.agent-box.localhost:8700 /view/current.txt -u agent:wrong)" = 401
 test "$(tn_code agent-box.example.ts.net:8443 /view/current.txt)" = 401
-test "$(tn_code agent-box.example.ts.net:8443 /view/current.txt -H "${tn_cookie}")" != 401
+# 選ばれているペインの内容を返す
+curl -sf -H 'Host: term.agent-box.localhost:8700' -u "agent:${TERMINAL_PASSWORD}" http://127.0.0.1:8700/view/current.txt | grep -qx ci-view-marker
+test "$(tn_code agent-box.example.ts.net:8443 /view/current.txt -H "${tn_cookie}")" = 200
+runuser -u agent -- tmux kill-server
 # 置いたゲートウェイと tmux-viewer の配布物を記録している（tools.conf が変わったときだけ置き直すため）。ソースから作っていたときの Go は消えている
 grep -qx "$(sed -n 's/^GATEWAY_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-gateway.sha256
 grep -qx "$(sed -n 's/^TMUX_VIEWER_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-tmux-viewer.sha256
