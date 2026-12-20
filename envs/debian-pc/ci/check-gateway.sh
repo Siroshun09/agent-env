@@ -88,21 +88,15 @@ test "$(gw_code term.agent-box.localhost:8700 / -u "agent:${TERMINAL_PASSWORD}")
 test "$(tn_code agent-box.example.ts.net:8443 /)" = 401
 test "$(tn_code agent-box.example.ts.net:8443 / -u "agent:${TERMINAL_PASSWORD}")" = 401
 test "$(tn_code agent-box.example.ts.net:8443 / -H "${tn_cookie}")" = 200
-# 端末の内容を読むだけのページ（tmux-viewer）。ユニットの ExecStart をそのまま agent ユーザーで実行し、
-# agent の tmux のペインの内容を、ブラウザの端末と同じパスワードで、ゲートウェイ経由で読めること
-runuser -u agent -- tmux new-session -d -s ci-view 'echo VIEW_TEST; exec sleep 120'
+# 端末の履歴（tmux-viewer）。ユニットの ExecStart をそのまま agent ユーザーで実行し、ブラウザの端末と同じパスワードを求めること。
+# 内容を返すこと（/view/current.txt）は、それを足した版のリリースを tools.conf に入れてから確かめる
 cmd="$(sed -n 's/^ExecStart=//p' /etc/systemd/system/agent-env-tmux-viewer.service)"
 (runuser -u agent -- env TERMINAL_PASSWORD="${TERMINAL_PASSWORD}" bash -c "timeout 60 ${cmd}" &)
-for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:7682/view/ && break; sleep 1; done
-test "$(gw_code term.agent-box.localhost:8700 /view/)" = 401
-test "$(gw_code term.agent-box.localhost:8700 /view/ -u agent:wrong)" = 401
-view_get() { curl -s -u "agent:${TERMINAL_PASSWORD}" -H 'Host: term.agent-box.localhost:8700' "http://127.0.0.1:8700$1"; }
-pane="$(view_get /view/ | sed -n 's|.*href="\(/view/[0-9]*\)#end">.*<b>ci-view:.*|\1|p')"
-test -n "${pane}"
-grep -q VIEW_TEST <<< "$(view_get "${pane}")"
-test "$(tn_code agent-box.example.ts.net:8443 /view/)" = 401
-test "$(tn_code agent-box.example.ts.net:8443 /view/ -H "${tn_cookie}")" = 200
-runuser -u agent -- tmux kill-session -t ci-view
+for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:7682/view/current.txt && break; sleep 1; done
+test "$(gw_code term.agent-box.localhost:8700 /view/current.txt)" = 401
+test "$(gw_code term.agent-box.localhost:8700 /view/current.txt -u agent:wrong)" = 401
+test "$(tn_code agent-box.example.ts.net:8443 /view/current.txt)" = 401
+test "$(tn_code agent-box.example.ts.net:8443 /view/current.txt -H "${tn_cookie}")" != 401
 # 置いたゲートウェイと tmux-viewer の配布物を記録している（tools.conf が変わったときだけ置き直すため）。ソースから作っていたときの Go は消えている
 grep -qx "$(sed -n 's/^GATEWAY_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-gateway.sha256
 grep -qx "$(sed -n 's/^TMUX_VIEWER_SHA256=//p' /src/envs/debian-pc/tools.conf)" /usr/local/lib/agent-env/agent-env-tmux-viewer.sha256

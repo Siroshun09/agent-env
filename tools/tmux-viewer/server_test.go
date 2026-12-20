@@ -5,16 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 )
 
-const testPanes = "%0|#|main:1.1|#|1|#|claude|#|/home/agent/work\n" +
-	"%3|#|main:1.2|#|0|#|bash|#|/tmp/<b>\n"
-
-// fakeTmux は、決まった一覧と内容を返す tmux。渡された引数を calls に記録する
+// fakeTmux は、決まった内容を返す tmux。渡された引数を calls に記録する
 type fakeTmux struct {
-	panes string
 	err   error
 	calls [][]string
 }
@@ -24,20 +19,19 @@ func (f *fakeTmux) run(_ context.Context, args ...string) ([]byte, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	if args[0] == "capture-pane" {
-		return []byte("$ echo '<script>'\n<script>\n\n\n"), nil
-	}
-	return []byte(f.panes), nil
+	return []byte("$ echo '<script>'\n<script>\n\n\n"), nil
 }
 
-// get は、正しいパスワードで path を開く
-func get(t *testing.T, tmux *fakeTmux, path string) (*http.Response, string) {
+// get は、method で path を開く（user が空なら、Basic 認証を付けない）
+func get(t *testing.T, tmux *fakeTmux, method, path, user, pass string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, path, nil)
-	req.SetBasicAuth("agent", "secret")
+	req := httptest.NewRequest(method, path, nil)
+	if user != "" {
+		req.SetBasicAuth(user, pass)
+	}
 	rec := httptest.NewRecorder()
 	newHandler(tmux.run, "agent", "secret").ServeHTTP(rec, req)
-	return rec.Result(), rec.Body.String()
+	return rec
 }
 
 func TestAuth(t *testing.T) {
@@ -53,13 +47,8 @@ func TestAuth(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tmux := &fakeTmux{panes: testPanes}
-			req := httptest.NewRequest(http.MethodGet, "/view/3", nil)
-			if tt.user != "" {
-				req.SetBasicAuth(tt.user, tt.pass)
-			}
-			rec := httptest.NewRecorder()
-			newHandler(tmux.run, "agent", "secret").ServeHTTP(rec, req)
+			tmux := &fakeTmux{}
+			rec := get(t, tmux, http.MethodGet, "/view/current.txt", tt.user, tt.pass)
 			if rec.Code != tt.want {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
@@ -79,102 +68,49 @@ func TestAuth(t *testing.T) {
 	}
 }
 
-func TestList(t *testing.T) {
-	res, body := get(t, &fakeTmux{panes: testPanes}, "/view/")
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d", res.StatusCode)
-	}
-	for _, want := range []string{
-		`<a href="/view/0#end"><span class="mark">●</span><b>main:1.1</b> claude`,
-		`<a href="/view/3#end"><span class="mark"></span><b>main:1.2</b> bash`,
-		`/tmp/&lt;b&gt;`, // HTML として解釈させない
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body に %q がありません:\n%s", want, body)
-		}
-	}
-	if !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") {
-		t.Errorf("Content-Security-Policy = %q", res.Header.Get("Content-Security-Policy"))
-	}
-}
-
-func TestListNoServer(t *testing.T) {
-	res, body := get(t, &fakeTmux{err: errNoServer}, "/view/")
-	if res.StatusCode != http.StatusOK || !strings.Contains(body, "tmux が動いていません") {
-		t.Errorf("status = %d, body:\n%s", res.StatusCode, body)
-	}
-}
-
-func TestPane(t *testing.T) {
-	tmux := &fakeTmux{panes: testPanes}
-	res, body := get(t, tmux, "/view/3")
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d", res.StatusCode)
-	}
-	want := []string{"capture-pane", "-p", "-J", "-S", "-2000", "-t", "%3"}
-	if !slices.ContainsFunc(tmux.calls, func(args []string) bool { return slices.Equal(args, want) }) {
-		t.Errorf("tmux の引数 = %q, want %q", tmux.calls, want)
-	}
-	// 内容は HTML として解釈させず、末尾の空行は除く
-	if !strings.Contains(body, "<pre>$ echo &#39;&lt;script&gt;&#39;\n&lt;script&gt;</pre>") {
-		t.Errorf("body:\n%s", body)
-	}
-	if !strings.Contains(body, `<a href="/view/3#end">更新</a>`) {
-		t.Errorf("更新のリンクがありません:\n%s", body)
-	}
-}
-
-// TestCurrent は、/view/current.txt がセッションの選ばれているペインの内容を、テキストのまま返すことを確かめる
+// TestCurrent は、ブラウザの端末のセッションの選ばれているペインの内容を、テキストのまま返すことを確かめる
 func TestCurrent(t *testing.T) {
-	tmux := &fakeTmux{panes: testPanes}
-	res, body := get(t, tmux, "/view/current.txt")
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d", res.StatusCode)
+	tmux := &fakeTmux{}
+	rec := get(t, tmux, http.MethodGet, "/view/current.txt", "agent", "secret")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
 	}
 	want := [][]string{{"capture-pane", "-p", "-J", "-S", "-2000", "-t", "main:"}}
 	if !slices.EqualFunc(tmux.calls, want, slices.Equal) {
 		t.Errorf("tmux の引数 = %q, want %q", tmux.calls, want)
 	}
-	if got := res.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
+	if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
 		t.Errorf("Content-Type = %q", got)
 	}
-	if body != "$ echo '<script>'\n<script>" {
-		t.Errorf("body = %q", body)
+	// 末尾の空行は除く
+	if got := rec.Body.String(); got != "$ echo '<script>'\n<script>" {
+		t.Errorf("body = %q", got)
 	}
 }
 
 func TestCurrentNoServer(t *testing.T) {
-	res, _ := get(t, &fakeTmux{err: errNoServer}, "/view/current.txt")
-	if res.StatusCode != http.StatusNotFound {
-		t.Errorf("status = %d", res.StatusCode)
+	rec := get(t, &fakeTmux{err: errNoServer}, http.MethodGet, "/view/current.txt", "agent", "secret")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d", rec.Code)
 	}
 }
 
-// TestPaneNotFound は、一覧に無いペインは 404 にし、tmux に渡さないことを確かめる
-func TestPaneNotFound(t *testing.T) {
-	for _, path := range []string{"/view/9", "/view/abc", "/view/%253", "/view/-3", "/view/+3"} {
-		t.Run(path, func(t *testing.T) {
-			tmux := &fakeTmux{panes: testPanes}
-			res, body := get(t, tmux, path)
-			if res.StatusCode != http.StatusNotFound || !strings.Contains(body, "ペインがありません") {
-				t.Errorf("status = %d, body:\n%s", res.StatusCode, body)
-			}
-			if len(tmux.calls) != 1 { // list-panes だけ
-				t.Errorf("tmux の実行 = %q", tmux.calls)
-			}
-		})
+// TestOtherRequests は、ほかのパスと、GET のほかのメソッドは受け付けず、tmux も実行しないことを確かめる
+func TestOtherRequests(t *testing.T) {
+	tests := []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/view/", http.StatusNotFound},
+		{http.MethodGet, "/view/3", http.StatusNotFound},
+		{http.MethodPost, "/view/current.txt", http.StatusMethodNotAllowed},
+		{http.MethodDelete, "/view/current.txt", http.StatusMethodNotAllowed},
 	}
-}
-
-// TestReadOnly は、GET のほかは受け付けないことを確かめる
-func TestReadOnly(t *testing.T) {
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
-		req := httptest.NewRequest(method, "/view/3", nil)
-		req.SetBasicAuth("agent", "secret")
-		rec := httptest.NewRecorder()
-		newHandler((&fakeTmux{panes: testPanes}).run, "agent", "secret").ServeHTTP(rec, req)
-		if rec.Code != http.StatusMethodNotAllowed {
-			t.Errorf("%s: status = %d", method, rec.Code)
+	for _, tt := range tests {
+		tmux := &fakeTmux{}
+		rec := get(t, tmux, tt.method, tt.path, "agent", "secret")
+		if rec.Code != tt.want || len(tmux.calls) != 0 {
+			t.Errorf("%s %s: status = %d, tmux = %q", tt.method, tt.path, rec.Code, tmux.calls)
 		}
 	}
 }

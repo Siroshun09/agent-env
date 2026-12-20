@@ -59,7 +59,7 @@ func screens(up upstreams, m *metrics) map[string]site {
 	dash.Handle("GET /api/v1/query_range", metrics)
 	dash.Handle("GET /select/logsql/stats_query_range", logs)
 
-	// ブラウザの端末。/view/ は、端末の内容を読むだけのページ（tmux-viewer）。
+	// ブラウザの端末。/view/ の下は、端末の履歴（tmux-viewer）。
 	// どちらも、ブラウザの端末と同じパスワードを、中継先が求める
 	term := http.NewServeMux()
 	term.Handle("/", newProxy("term", up.term, m))
