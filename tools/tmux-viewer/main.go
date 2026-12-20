@@ -23,7 +23,6 @@ import (
 func main() {
 	addr := flag.String("listen", "127.0.0.1:7682", "待ち受けるアドレス")
 	user := flag.String("user", "agent", "Basic 認証のユーザー名")
-	session := flag.String("session", "main", "ブラウザの端末（ttyd）が使う tmux のセッション（/view/current.txt で返す）")
 	flag.Parse()
 
 	// コマンドラインに出さないよう、環境変数で受け取る
@@ -34,7 +33,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           newHandler(runTmux, *session, *user, password),
+		Handler:           newHandler(runTmux, *user, password),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Printf("listening on %s", *addr)

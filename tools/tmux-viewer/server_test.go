@@ -36,7 +36,7 @@ func get(t *testing.T, tmux *fakeTmux, path string) (*http.Response, string) {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.SetBasicAuth("agent", "secret")
 	rec := httptest.NewRecorder()
-	newHandler(tmux.run, "main", "agent", "secret").ServeHTTP(rec, req)
+	newHandler(tmux.run, "agent", "secret").ServeHTTP(rec, req)
 	return rec.Result(), rec.Body.String()
 }
 
@@ -59,7 +59,7 @@ func TestAuth(t *testing.T) {
 				req.SetBasicAuth(tt.user, tt.pass)
 			}
 			rec := httptest.NewRecorder()
-			newHandler(tmux.run, "main", "agent", "secret").ServeHTTP(rec, req)
+			newHandler(tmux.run, "agent", "secret").ServeHTTP(rec, req)
 			if rec.Code != tt.want {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
@@ -172,7 +172,7 @@ func TestReadOnly(t *testing.T) {
 		req := httptest.NewRequest(method, "/view/3", nil)
 		req.SetBasicAuth("agent", "secret")
 		rec := httptest.NewRecorder()
-		newHandler((&fakeTmux{panes: testPanes}).run, "main", "agent", "secret").ServeHTTP(rec, req)
+		newHandler((&fakeTmux{panes: testPanes}).run, "agent", "secret").ServeHTTP(rec, req)
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s: status = %d", method, rec.Code)
 		}

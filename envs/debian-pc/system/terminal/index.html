@@ -8,7 +8,7 @@
 
   ttyd とのやり取り（ttyd 1.7 の WebSocket。サブプロトコル tty）:
     - /token で認証のトークンを受け取り、接続したら最初に {"AuthToken", "columns", "rows"} を送る
-    - 送る: "0" + 入力、"1" + {"columns", "rows"}（大きさの変更）、"2"（出力を止める）、"3"（再開する）
+    - 送る: "0" + 入力、"1" + {"columns", "rows"}（大きさの変更）
     - 受け取る: "0" + 出力、"1" + ウィンドウのタイトル、"2" + 設定（使わない）
 -->
 <html lang="ja">
@@ -29,7 +29,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .bar { display: flex; gap: 4px; padding: 4px; overflow-x: auto; background: var(--bar); scrollbar-width: none; }
 .bar button { flex: none; min-width: 40px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--btn); color: var(--fg); font: inherit; touch-action: manipulation; }
 .bar button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
-.bar .sep { flex: none; width: 8px; }
 /* キーのバーは、画面をタッチして操作する端末（スマホなど）でだけ表示する */
 #keys { display: none; }
 @media (pointer: coarse) { #keys { display: flex; } }
@@ -48,8 +47,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   <div id="term"></div>
   <div class="bar" id="tools">
     <button data-action="history">履歴</button>
-    <button data-action="paste">貼り付け</button>
-    <span class="sep"></span>
+    <button data-action="paste" style="margin-right: 8px">貼り付け</button>
     <button data-key="window-prev" title="前のウィンドウ">◀ 窓</button>
     <button data-key="window-next" title="次のウィンドウ">窓 ▶</button>
     <button data-key="pane-next" title="次のペイン">ペイン</button>
@@ -115,7 +113,7 @@ const term = new Terminal({
   fontSize: matchMedia("(pointer: coarse)").matches ? 12 : 14,
   // tmux がマウスを使っていても、Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択できる
   macOptionClickForcesSelection: true,
-  scrollback: 1000,
+  scrollback: 0, // 履歴は tmux が持つ（「履歴」で読む）
   theme: { background: "#282a36", foreground: "#f8f8f2", cursor: "#f8f8f2", selectionBackground: "#44475a" },
 });
 const fit = new FitAddon.FitAddon();
@@ -125,6 +123,7 @@ term.unicode.activeVersion = "11";
 term.open($("term"));
 
 let socket = null;
+let attempt = 0; // 接続の試みの番号（トークンを待つ間に、次の試みが始まったら、前の試みはやめる）
 
 function send(text) {
   if (socket?.readyState === WebSocket.OPEN) {
@@ -138,47 +137,34 @@ function sendSize() {
   }
 }
 
-// 出力が多いときは、描画が追いつくまで ttyd に出力を止めてもらう（ttyd の標準の画面と同じ値）
-const flow = { limit: 100000, highWater: 10, lowWater: 4, written: 0, pending: 0 };
-function write(data) {
-  flow.written += data.byteLength;
-  if (flow.written <= flow.limit) {
-    term.write(data);
-    return;
-  }
-  flow.written = 0;
-  flow.pending++;
-  if (flow.pending > flow.highWater) socket?.send(encoder.encode("2"));
-  term.write(data, () => {
-    flow.pending = Math.max(flow.pending - 1, 0);
-    if (flow.pending < flow.lowWater) socket?.send(encoder.encode("3"));
-  });
-}
-
+// 出力の流量制御（ttyd の標準の画面にある）はしない。届くのは tmux の画面の描き直しだけで、量が限られるため
 async function connect() {
+  const id = ++attempt;
   showNotice("");
+  socket?.close();
+  socket = null;
   let token;
   try {
     const res = await fetch("/token", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     token = (await res.json()).token;
   } catch (e) {
-    showNotice(`接続できませんでした（${e.message}）`);
+    if (id === attempt) showNotice(`接続できませんでした（${e.message}）`);
     return;
   }
+  if (id !== attempt) return;
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${scheme}//${location.host}/ws`, ["tty"]);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => {
     ws.send(encoder.encode(JSON.stringify({ AuthToken: token, columns: term.cols, rows: term.rows })));
-    flow.written = flow.pending = 0;
     term.focus();
   };
   ws.onmessage = (event) => {
     const data = new Uint8Array(event.data);
     const body = data.subarray(1);
     switch (String.fromCharCode(data[0])) {
-      case "0": write(body); break;
+      case "0": term.write(body); break;
       case "1": document.title = decoder.decode(body); break;
     }
   };
@@ -208,17 +194,12 @@ term.onData((data) => {
   }
   send(data);
 });
-term.onBinary((data) => {
-  if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(Uint8Array.from("0" + data, (c) => c.charCodeAt(0)));
-  }
-});
 
 // 選択した文字をクリップボードにコピーする
 term.onSelectionChange(() => {
   const text = term.getSelection();
   if (text === "") return;
-  navigator.clipboard?.writeText(text).catch(() => document.execCommand("copy"));
+  navigator.clipboard?.writeText(text);
 });
 
 async function paste() {
@@ -292,7 +273,7 @@ window.addEventListener("resize", resize);
 
 // スマホではバックグラウンドで接続が切れるので、画面に戻ったときにつなぎ直す
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && socket?.readyState !== WebSocket.OPEN) connect();
+  if (document.visibilityState === "visible" && (socket === null || socket.readyState === WebSocket.CLOSED)) connect();
 });
 
 resize();

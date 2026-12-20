@@ -214,6 +214,13 @@
       ],
     },
     {
+      description: 'xterm.js の本体とアドオンは同時にリリースされ、どれも integrity を直すまで CI が落ちるので、1 つの PR にまとめる',
+      matchPackageNames: [
+        '@xterm/**',
+      ],
+      groupName: 'xterm.js',
+    },
+    {
       description: 'ttyd はバージョンだけ上がり、SHA256 を人が直す必要があるので自動マージしない',
       matchDepNames: [
         'tsl0922/ttyd',

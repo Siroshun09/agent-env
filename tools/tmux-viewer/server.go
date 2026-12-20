@@ -18,11 +18,14 @@ var pageHTML string
 
 var pages = template.Must(template.New("").Parse(pageHTML))
 
+// terminalSession は、ブラウザの端末（ttyd）が使う tmux のセッション（envs/debian-pc/system/agent-env-terminal.service と合わせる）
+const terminalSession = "main"
+
 // newHandler は、ペインの一覧（/view/）と、ペインの内容（/view/<番号>）のページと、
-// セッション session の選ばれているペインの内容のテキスト（/view/current.txt。ブラウザの端末の画面が読む）を返すハンドラーを返す。
+// ブラウザの端末のセッションの選ばれているペインの内容のテキスト（/view/current.txt。ブラウザの端末の画面が読む）を返すハンドラーを返す。
 // どれも GET だけで、tmux の状態は変えない
-func newHandler(tmux tmuxFunc, session, user, password string) http.Handler {
-	s := &server{tmux: tmux, session: session}
+func newHandler(tmux tmuxFunc, user, password string) http.Handler {
+	s := &server{tmux: tmux}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /view/{$}", s.list)
 	mux.HandleFunc("GET /view/current.txt", s.current)
@@ -31,8 +34,7 @@ func newHandler(tmux tmuxFunc, session, user, password string) http.Handler {
 }
 
 type server struct {
-	tmux    tmuxFunc
-	session string
+	tmux tmuxFunc
 }
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +70,7 @@ func (s *server) pane(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) current(w http.ResponseWriter, r *http.Request) {
 	// 対象「<セッション>:」は、そのセッションの選ばれているウィンドウの、選ばれているペインを指す
-	content, err := capturePane(r.Context(), s.tmux, s.session+":")
+	content, err := capturePane(r.Context(), s.tmux, terminalSession+":")
 	if errors.Is(err, errNoServer) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
