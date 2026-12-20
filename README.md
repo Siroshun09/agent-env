@@ -43,7 +43,7 @@ envs/debian-pc/                Debian 13 の実 PC
   ci/                          CI の検査スクリプト（bootstrap のテストは、コンテナを起動する container.sh と、検査ごとの check-*.sh）
   system/                      systemd ユニット、apt の設定とリポジトリ、エージェントのツールの管理者用の設定、GitHub のトークンの使い分けと git のフック
 tools/                         環境に依存しないツール（Go。環境の bootstrap がリリースのバイナリを置く）
-  tmux-viewer/                 tmux のペインの内容を、読むだけのテキストのページとして返す（スマホで選んでコピーするため）
+  tmux-viewer/                 ブラウザの端末の、選ばれているペインの内容（スクロールバックを含む）をテキストで返す（画面の「履歴」が読む）
 automations/                   agent ユーザーで定期実行する処理（<名前>/run。環境の automations.conf で登録する）
   anthropic-blog/              Anthropic と Claude のブログの新しい記事を、ローカル LLM で日本語に要約して Discord のフォーラムに送る
 .github/workflows/             CI（静的検査、ISO のビルド、bootstrap と apply.sh のテスト、Go のツールのテスト、Debian の未修正の CVE）
@@ -143,7 +143,7 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
    - 設定は Tailscale に保存され、再起動しても残ります。公開されるのは PC が接続している間だけです。やめるときは `sudo tailscale serve reset` を実行します。
 3. iPhone などに Tailscale のアプリを入れ、同じアカウントでログインします。
 
-使うときは、端末の Tailscale を接続し、一覧のページの URL を開きます。tailnet からは、最初にログイン画面が開くので、ブラウザの端末と同じユーザー名（`agent`）とパスワード（`sudo cat /etc/agent-env/terminal.env`）でログインします。万一、tailnet に不正な端末が入っても、監視やログの画面を見られないようにするためです。ログインは Cookie で 12 時間有効で、一覧のページで 1 回ログインすれば、ほかの画面（別のポート）も開けます。ゲートウェイを再起動すると、ログアウトします。ブラウザの端末（ttyd）と読むだけのページも同じパスワードを求めますが、tailnet からはログイン済みなので、ゲートウェイが代わりに送ります（iPhone などの Safari は WebSocket の接続にパスワードを付けないので、ブラウザに任せると端末に接続できないため）。SSH の転送で開く `*.localhost` では、SSH の認証で足りるのでログインは求めません。ログインを求めるかは、ゲートウェイがどの入口（SSH の転送用の 8700、tailnet 用の 8701）で受けたかで決め、送る側が自由に決められる Host ヘッダーでは決めません。iPhone のキーボードには Esc や Ctrl が無いので、文字の入力とペースト以外の操作はしにくいです。
+使うときは、端末の Tailscale を接続し、一覧のページの URL を開きます。tailnet からは、最初にログイン画面が開くので、ブラウザの端末と同じユーザー名（`agent`）とパスワード（`sudo cat /etc/agent-env/terminal.env`）でログインします。万一、tailnet に不正な端末が入っても、監視やログの画面を見られないようにするためです。ログインは Cookie で 12 時間有効で、一覧のページで 1 回ログインすれば、ほかの画面（別のポート）も開けます。ゲートウェイを再起動すると、ログアウトします。ブラウザの端末（ttyd）と履歴（tmux-viewer）も同じパスワードを求めますが、tailnet からはログイン済みなので、ゲートウェイが代わりに送ります（iPhone などの Safari は WebSocket の接続にパスワードを付けないので、ブラウザに任せると端末に接続できないため）。SSH の転送で開く `*.localhost` では、SSH の認証で足りるのでログインは求めません。ログインを求めるかは、ゲートウェイがどの入口（SSH の転送用の 8700、tailnet 用の 8701）で受けたかで決め、送る側が自由に決められる Host ヘッダーでは決めません。iPhone のキーボードには Esc や Ctrl が無いので、ブラウザの端末の画面の下にあるキーのバー（Esc、Tab、⇧Tab、Ctrl、矢印など）を使います。
 
 ### ブラウザで開く画面
 `ssh -N agent-box` を実行したまま、Mac のブラウザで http://agent-box.localhost を開くと、PC 内の画面の一覧が表示されます。
@@ -153,7 +153,6 @@ SSH なしで、Tailscale のアプリを入れた端末（iPhone など）の�
 | 画面 | URL |
 |---|---|
 | ブラウザの端末 | http://term.agent-box.localhost |
-| 端末の内容を読むだけのページ | http://term.agent-box.localhost/view/ |
 | 監視の概要 | http://dash.agent-box.localhost |
 | ローカル LLM のチャット画面 | http://llm.agent-box.localhost |
 | 指標（vmui） | http://metrics.agent-box.localhost/vmui/ |
@@ -177,8 +176,7 @@ PC が起動すると、次のサービスが起動します。「エージェ�
 
 | | 使い方 | 仕組み |
 |---|---|---|
-| ブラウザの端末（Claude Code など） | `ssh -N agent-box` を実行したまま、ブラウザで http://term.agent-box.localhost を開きます。ユーザー名は `agent`、パスワードは `ssh agent-box sudo cat /etc/agent-env/terminal.env` で確認します。`claude` をそのまま起動できます。Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択でき、選択した文字はクリップボードにコピーされます。貼り付けは Cmd+V です | ttyd と tmux（`agent-env-terminal.service`）。ブラウザを閉じても作業は続き、開き直すと同じ画面に戻ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイを通して開きます |
-| 端末の内容を読むだけのページ（スマホで文字を選んでコピーするため） | http://term.agent-box.localhost/view/ を開きます（tailnet からは端末と同じ 8443 番の `/view/`）。ユーザー名とパスワードはブラウザの端末と同じです（tailnet からはログインだけで開けます）。tmux のペインの一覧から選ぶと、内容（スクロールバック 2000 行）をテキストで表示します。自動では更新しないので、「更新」で取り直します。入力はできません | `tools/tmux-viewer`（`agent-env-tmux-viewer.service`）。ブラウザの端末の tmux から、`agent` ユーザーとして内容を読み取ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが `/view/` の下だけを振り分けます |
+| ブラウザの端末（Claude Code など） | `ssh -N agent-box` を実行したまま、ブラウザで http://term.agent-box.localhost を開きます。ユーザー名は `agent`、パスワードは `ssh agent-box sudo cat /etc/agent-env/terminal.env` で確認します。`claude` をそのまま起動できます。Option（Mac 以外は Shift）を押しながらドラッグすると文字を選択でき、選択した文字はクリップボードにコピーされます。貼り付けは Cmd+V か「貼り付け」です。画面の下のボタンで、tmux のウィンドウ（◀ 窓、窓 ▶、＋窓）とペイン（ペイン、拡大）を切り替えられます（tmux の既定のキー Ctrl+B を送ります）。「履歴」を押すと、選ばれているペインの内容（スクロールバック 2000 行）を同じ画面にテキストで重ねて表示し、スマホでも文字を選んでコピーできます。スマホなど画面をタッチする端末では、Esc、Tab、⇧Tab、Ctrl（次に打つ 1 文字と組み合わせる）、^C、矢印などのキーのバーも表示します | ttyd と tmux（`agent-env-terminal.service`）。画面は ttyd の標準の画面の代わりの自作の画面（`system/terminal/index.html`。bootstrap が置き、ttyd の `-I` で返す）で、ttyd とのやり取りは標準の画面と同じです。xterm.js は、監視の概要ページの uPlot と同じく jsDelivr から integrity（SRI）付きで読み込みます（値が合わなければブラウザは実行しません。Renovate が版を上げたら、CI（`ci/check-sri.sh`）が表示する値で integrity を直します）。「履歴」は、ブラウザの端末の tmux から `agent` ユーザーとして内容を読む `tools/tmux-viewer`（`agent-env-tmux-viewer.service`。ゲートウェイが `/view/` の下を振り分ける）から取ります。ブラウザを閉じても作業は続き、開き直すと同じ画面に戻ります。PC 内（127.0.0.1）だけで待ち受け、ゲートウェイを通して開きます |
 
 どのセッションも `agent` ユーザーの `~/work` で始まります。ブラウザの端末の tmux と bash は、[dotfiles](https://github.com/Siroshun09/dotfiles) の `.tmux.conf` と `.bashrc` を使います（bootstrap が `~/dotfiles` に clone して最新にし、シンボリックリンクを張ります。動作中の tmux には `tmux source ~/.tmux.conf` で反映します）。リポジトリの clone や worktree の作成はエージェントに任せます。
 

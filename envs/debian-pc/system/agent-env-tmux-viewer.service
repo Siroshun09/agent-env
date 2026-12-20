@@ -1,9 +1,9 @@
-# ブラウザの端末の内容を、読むだけのテキストのページとして返す（tools/tmux-viewer）。スマホで文字を選んでコピーするため。
-# PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが http://term.agent-box.localhost/view/ をここに振り分ける。
+# ブラウザの端末の、選ばれているペインの内容（スクロールバックを含む）をテキストで返す（tools/tmux-viewer）。画面の「履歴」が読む。
+# PC 内（127.0.0.1）だけで待ち受け、ゲートウェイが http://term.agent-box.localhost/view/ の下をここに振り分ける。
 # ブラウザの端末と同じユーザー名（agent）とパスワード（/etc/agent-env/terminal.env）の Basic 認証を求める。
 # 状況確認: journalctl -u agent-env-tmux-viewer
 [Unit]
-Description=Read-only viewer of the browser terminal (agent)
+Description=Scrollback of the browser terminal (agent)
 After=network.target
 
 [Service]

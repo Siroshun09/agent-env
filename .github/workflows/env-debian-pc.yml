@@ -47,8 +47,8 @@ jobs:
           sed "s|/opt/agent-env|${GITHUB_WORKSPACE}|g" system/agent-env-firstboot.service > "${dir}/agent-env-firstboot.service"
           out="$(systemd-analyze verify "${dir}"/* 2>&1)"
           if [ -n "${out}" ]; then echo "${out}"; exit 1; fi
-      - name: 監視の概要ページ（dashboard.html）の外部ファイル
-        run: ci/check-dashboard-sri.sh
+      - name: 画面（監視の概要ページとブラウザの端末）が読み込む外部のファイル
+        run: ci/check-sri.sh
 
   # この PC 用の Go のツール（gateway/、webfetch/）のテストと静的検査。共通のワークフロー（Siroshun09/gh-actions-workflows）を使う。
   # Go は go.mod の go の版を使う（Renovate が更新する）

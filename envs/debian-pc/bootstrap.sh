@@ -70,6 +70,11 @@ if [[ "$(sha256sum /usr/local/bin/ttyd 2>/dev/null | cut -d' ' -f1)" != "${TTYD_
   rm -rf "${tmp}"
 fi
 
+log "ブラウザの端末の画面"
+# ttyd が標準の画面の代わりに返す（-I）。ttyd はリクエストのたびに読むので、置き換えれば次に開いたときから使われる
+install -d -m 0755 /usr/local/share/agent-env
+install -m 0644 "${ENV_DIR}/system/terminal/index.html" /usr/local/share/agent-env/terminal.html
+
 log "エージェントのツールの管理者用設定"
 # ユーザー・プロジェクトの設定より優先される。root 所有なので agent ユーザーは変更できない
 install -d -m 0755 /etc/claude-code

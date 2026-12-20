@@ -73,13 +73,14 @@
       datasourceTemplate: 'github-releases',
     },
     {
-      description: '監視の概要ページが jsDelivr から読み込む uPlot（integrity は更新できないので、CI が表示する値で直す）',
+      description: '監視の概要ページとブラウザの端末の画面が jsDelivr から読み込む npm のパッケージ（integrity は更新できないので、CI が表示する値で直す）',
       customType: 'regex',
       managerFilePatterns: [
         '/^envs/debian-pc/gateway/web/dashboard\\.html$/',
+        '/^envs/debian-pc/system/terminal/index\\.html$/',
       ],
       matchStrings: [
-        'cdn\\.jsdelivr\\.net/npm/(?<depName>uplot)@(?<currentValue>[0-9][0-9.]*)/',
+        'cdn\\.jsdelivr\\.net/npm/(?<depName>(?:@[a-z0-9-]+/)?[a-z0-9.-]+)@(?<currentValue>[0-9][0-9.]*)/',
       ],
       datasourceTemplate: 'npm',
     },
@@ -211,6 +212,13 @@
       schedule: [
         '* * * * 1',
       ],
+    },
+    {
+      description: 'xterm.js の本体とアドオンは同時にリリースされ、どれも integrity を直すまで CI が落ちるので、1 つの PR にまとめる',
+      matchPackageNames: [
+        '@xterm/**',
+      ],
+      groupName: 'xterm.js',
     },
     {
       description: 'ttyd はバージョンだけ上がり、SHA256 を人が直す必要があるので自動マージしない',
