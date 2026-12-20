@@ -47,6 +47,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   <div id="term"></div>
   <div class="bar" id="tools">
     <button data-action="history">履歴</button>
+    <button data-action="claude" title="Claude Code の会話を書き出して、履歴で開く（戻るときは Esc）">会話</button>
     <button data-action="paste" style="margin-right: 8px">貼り付け</button>
     <button data-key="window-prev" title="前のウィンドウ">◀ 窓</button>
     <button data-key="window-next" title="次のウィンドウ">窓 ▶</button>
@@ -232,11 +233,23 @@ async function loadHistory() {
   pre.scrollTop = pre.scrollHeight;
 }
 
+function openHistory() {
+  $("history").classList.add("open");
+  loadHistory();
+}
+
+// Claude Code のフルスクリーンの表示では、会話は tmux の履歴に残らない。トランスクリプトモード（Ctrl+o）で
+// [ を押すと会話が端末に書き出されるので、それを履歴で開く。キーは 1 つずつ届くよう間を空けて送り、
+// 書き出し終わるのを少し待つ（長い会話なら「更新」で読み直す）
+function openClaudeHistory() {
+  send("\x0f");
+  setTimeout(() => send("["), 300);
+  setTimeout(openHistory, 1500);
+}
+
 const actions = {
-  history: () => {
-    $("history").classList.add("open");
-    loadHistory();
-  },
+  history: openHistory,
+  claude: openClaudeHistory,
   close: () => {
     $("history").classList.remove("open");
     term.focus();
