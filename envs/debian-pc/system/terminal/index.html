@@ -1,8 +1,10 @@
 <!doctype html>
 <!--
   ブラウザの端末の画面（ttyd の -I で、ttyd の標準の画面の代わりに返す）。
-  bootstrap.sh が、@@include <名前>@@ の行を xterm.js の配布物の中身に置き換えて /usr/local/share/agent-env/terminal.html に置く。
-  外部のサイトからは何も読み込まない（読み込み元が改ざんされると、端末を操作されるため）。
+  bootstrap.sh が /usr/local/share/agent-env/terminal.html に置く。
+  xterm.js は、監視の概要ページ（gateway/web/dashboard.html）と同じく jsDelivr から integrity（SRI）付きで読み込む。
+  値が合わないファイルはブラウザが実行しないので、配信元が改ざんされても端末は操作されない
+  （Renovate は版だけを上げる。integrity は CI の ci/check-sri.sh が正しい値を表示するので、それで直す）。
 
   ttyd とのやり取り（ttyd 1.7 の WebSocket。サブプロトコル tty）:
     - /token で認証のトークンを受け取り、接続したら最初に {"AuthToken", "columns", "rows"} を送る
@@ -14,8 +16,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>端末</title>
+<!-- renovate: datasource=npm（@xterm/xterm、@xterm/addon-fit、@xterm/addon-unicode11。版を変えたら integrity も変える） -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css" integrity="sha384-n2n7twoohnW+d3myBKaUgl7DSiwidw6MkQy9oesGzkPpMjejKRR3XlnD+5yCdtBD" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.js" integrity="sha384-f/1U6Z9wM4D71a5eRXEZnyOTMOvjqxr2XLwh+Go1OvIl3L3tOcvUrzudnhbECwl4" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.js" integrity="sha384-txoiwu4RR2GD3qySbaj+BbzibkLbSJRcfqGYMu6z1EqHil4A2dyBiBW5dlacG6OR" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-unicode11@0.9.0/lib/addon-unicode11.js" integrity="sha384-s7G1tpQVHxwemnFdH7ZEOPEAMxRSbFGsvrhaHpxYuMssFdike2DQuIBzg43+p5/3" crossorigin="anonymous"></script>
 <style>
-@@include xterm.css@@
 :root { --bg: #282a36; --fg: #f8f8f2; --bar: #1e1f29; --btn: #44475a; --accent: #bd93f9; --muted: #6272a4; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
 #app { display: flex; flex-direction: column; height: 100%; }
@@ -78,15 +84,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 
 <div id="notice"><div id="notice-text"></div><button data-action="reconnect">再接続</button></div>
 
-<script>
-@@include xterm.js@@
-</script>
-<script>
-@@include addon-fit.js@@
-</script>
-<script>
-@@include addon-unicode11.js@@
-</script>
 <script>
 "use strict";
 

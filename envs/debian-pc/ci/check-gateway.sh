@@ -79,11 +79,8 @@ cmd="$(sed -n 's/^ExecStart=//p' /etc/systemd/system/agent-env-terminal.service)
 for _ in $(seq 30); do curl -s -o /dev/null http://127.0.0.1:7681/ && break; sleep 1; done
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7681/)" = 401
 test "$(curl -s -o /dev/null -w '%{http_code}' -u "agent:${TERMINAL_PASSWORD}" http://127.0.0.1:7681/)" = 200
-# 画面は、xterm.js を埋め込んだ自作の画面（system/terminal/index.html）
-page="$(curl -s -u "agent:${TERMINAL_PASSWORD}" http://127.0.0.1:7681/)"
-grep -q 'id="history"' <<< "${page}"
-grep -q 'FitAddon' <<< "${page}"
-if grep -q '^@@include' <<< "${page}"; then exit 1; fi
+# 画面は、ttyd の標準の画面の代わりの自作の画面（system/terminal/index.html）
+curl -s -u "agent:${TERMINAL_PASSWORD}" http://127.0.0.1:7681/ | cmp - "$(dirname "${BASH_SOURCE[0]}")/../system/terminal/index.html"
 # ゲートウェイ経由でも同じ（Basic 認証はそのまま届く）
 test "$(gw_code term.agent-box.localhost:8700 /)" = 401
 test "$(gw_code term.agent-box.localhost:8700 / -u "agent:${TERMINAL_PASSWORD}")" = 200

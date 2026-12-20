@@ -43,7 +43,7 @@
         '/^envs/debian-pc/tools\\.conf$/',
       ],
       matchStrings: [
-        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\w+_VERSION=(?<currentValue>\\S+)\\n\\w+_(?:SHA256|INTEGRITY)=(?<currentDigest>[0-9a-f]{64}|sha512-[A-Za-z0-9+/]+=*)',
+        '# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\w+_VERSION=(?<currentValue>\\S+)\\n\\w+_SHA256=(?<currentDigest>[0-9a-f]{64})',
       ],
       versioningTemplate: 'semver',
     },
@@ -73,26 +73,19 @@
       datasourceTemplate: 'github-releases',
     },
     {
-      description: '監視の概要ページが jsDelivr から読み込む uPlot（integrity は更新できないので、CI が表示する値で直す）',
+      description: '監視の概要ページとブラウザの端末の画面が jsDelivr から読み込む npm のパッケージ（integrity は更新できないので、CI が表示する値で直す）',
       customType: 'regex',
       managerFilePatterns: [
         '/^envs/debian-pc/gateway/web/dashboard\\.html$/',
+        '/^envs/debian-pc/system/terminal/index\\.html$/',
       ],
       matchStrings: [
-        'cdn\\.jsdelivr\\.net/npm/(?<depName>uplot)@(?<currentValue>[0-9][0-9.]*)/',
+        'cdn\\.jsdelivr\\.net/npm/(?<depName>(?:@[a-z0-9-]+/)?[a-z0-9.-]+)@(?<currentValue>[0-9][0-9.]*)/',
       ],
       datasourceTemplate: 'npm',
     },
   ],
   customDatasources: {
-    'npm-integrity': {
-      // npm のパッケージの版ごとの integrity（SHA-512）。Renovate の npm のデータソースは integrity を返さないので、レジストリから直接読む
-      defaultRegistryUrlTemplate: 'https://registry.npmjs.org/{{packageName}}',
-      format: 'json',
-      transformTemplates: [
-        '{"releases": $each(versions, function($v) { {"version": $v.version, "releaseTimestamp": $lookup($$.time, $v.version), "digest": $v.dist.integrity} })}',
-      ],
-    },
     'debian-netinst': {
       // 最新のポイントリリースの SHA256SUMS から、バージョンとハッシュを取り出す
       defaultRegistryUrlTemplate: 'https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA256SUMS',
