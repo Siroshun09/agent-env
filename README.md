@@ -283,7 +283,7 @@ Anthropic と Claude のブログの新しい記事を探し、本文をロー�
 | エージェントが LAN・tailnet の機器に接続しようとした | ファイアウォールが止めた記録（カーネルのログ。送ったユーザーの UID 付き） |
 | SSH でログインがあった（成功はすべて）、SSH の認証に失敗した接続があった | sshd のログ |
 | sudo・su に失敗した、sudo で root としてコマンドが実行された | sudo・su のログ |
-| 監視しているファイルが書き換えられた | auditd の記録（sudoers、PAM、アカウント、SSH の設定と鍵、systemd のユニット（agent のユーザーユニットを含む）、cron、ログイン時に読まれるファイル、apt の取得元と鍵、`/usr/local/bin`。`system/audit/agent-env.rules`）。パッケージの導入・更新による書き換えは除きます。`apply.sh` の後にも届きますが、それは正常です |
+| 監視しているファイルが書き換えられた | auditd の記録（sudoers、PAM、アカウント、SSH の設定と鍵、systemd のユニット（agent のユーザーユニットを含む）、cron、ログイン時に読まれるファイル、apt の取得元と鍵、`/usr/local/bin`。`system/audit/agent-env.rules`）。パッケージの導入・更新による書き換え（自動更新の後処理の chmod・chown を含む）は除きます。`apply.sh` の後にも届きますが、それは正常です |
 | サービスが失敗した | systemd のログ（自動更新の `apt-daily-upgrade.service` などを含む） |
 | 再起動待ちのまま 3 日以上経った | `/run/reboot-required` と、実行中より新しいカーネルが入っているか |
 | ゲートウェイのログインの失敗が続いている | 直近 10 分で 5 回以上 |

@@ -93,6 +93,9 @@ groups:
       # 居座りに使われる場所（sudoers、SSH の鍵、systemd のユニットなど）の書き換え（auditd。system/audit/agent-env.rules）。
       # auditd のプラグイン（audisp-syslog）が root で送る。次の書き換えは除く:
       #   - パッケージの導入・更新（dpkg、apt）
+      #   - ログインしていない（auid が未設定の）root の chmod・chown。パッケージの更新の後処理（sudo の postinst の
+      #     chown root:root /etc/sudoers など。自動更新はサービスとして動く）。auditd の記録からは親（dpkg）を
+      #     たどれないので、権限と所有者の変更だけを除く。内容の書き換えや、root 以外による変更は通知する
       #   - owner（auid 1000。preseed.cfg）が sudo で root として行ったもの（apply.sh など）。sudo の実行は RootCommand で通知している。
       #     owner のまま（root にならずに）書き換えたもの（~/.ssh の鍵など）は通知する
       - alert: WatchedFileChanged
@@ -104,6 +107,7 @@ groups:
           | extract " uid=<uid> "
           | filter exe:!in("/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/apt-get", "/usr/lib/apt/methods/http")
           | filter !(auid:="1000" uid:="0")
+          | filter !(auid:="4294967295" uid:="0" exe:in("/usr/bin/chmod", "/usr/bin/chown"))
           | extract_regexp "^(?P<at>.{16})" from _time
           | stats by (at, key, exe, auid) count() as n
           | filter n:>0
