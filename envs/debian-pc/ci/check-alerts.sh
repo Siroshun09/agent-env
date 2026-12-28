@@ -58,6 +58,9 @@ entry() {
   # owner のまま（sudo なしで）書き換えた
   entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
     'MESSAGE=type=SYSCALL msg=audit(1.1:4): arch=c000003e syscall=257 success=yes auid=1000 uid=1000 comm="cp" exe="/usr/bin/cp" key="agent-env-ssh"'
+  # root 以外の chmod は通知する（ログインしていなくても）
+  entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
+    'MESSAGE=type=SYSCALL msg=audit(1.1:6): arch=c000003e syscall=268 success=no auid=4294967295 uid=1001 comm="chmod" exe="/usr/bin/chmod" key="agent-env-pam"'
   entry _TRANSPORT=journal _UID=0 _PID=1 SYSLOG_IDENTIFIER=systemd "MESSAGE=apt-daily-upgrade.service: Failed with result 'exit-code'."
 
   # 以下は当たらない（通知に 192.168.9.9 も spoof も dpkg も含まれない）。
@@ -80,6 +83,9 @@ entry() {
     'MESSAGE=type=SYSCALL msg=audit(1.1:5): arch=c000003e syscall=257 success=yes auid=1000 uid=0 comm="install" exe="/usr/bin/install" key="agent-env-systemd"'
   entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
     'MESSAGE=type=SYSCALL msg=audit(1.1:2): arch=c000003e syscall=257 success=yes auid=4294967295 uid=0 comm="dpkg" exe="/usr/bin/dpkg" key="agent-env-systemd"'
+  # パッケージの更新の後処理（sudo の postinst の chown・chmod）。自動更新はログインしていない root で動く
+  entry _TRANSPORT=syslog _UID=0 _EXE=/usr/sbin/audisp-syslog SYSLOG_IDENTIFIER=audisp-syslog \
+    'MESSAGE=type=SYSCALL msg=audit(1.1:7): arch=c000003e syscall=260 success=yes auid=4294967295 uid=0 comm="chown" exe="/usr/bin/chown" key="agent-env-accounts"'
 } > /tmp/alerts.export
 rm -f /tmp/alerts.journal
 /usr/lib/systemd/systemd-journal-remote --output=/tmp/alerts.journal /tmp/alerts.export
@@ -95,6 +101,7 @@ notified "sudo・su に失敗しました" "agent: 1 回"
 notified "sudo で root としてコマンドが実行されました" "owner: 1 回"
 notified "監視しているファイルが書き換えられました" "agent-env-sudo: /usr/bin/vim.basic"
 notified "監視しているファイルが書き換えられました" "agent-env-ssh: /usr/bin/cp（auid 1000"
+notified "監視しているファイルが書き換えられました" "agent-env-pam: /usr/bin/chmod"
 notified "サービスが失敗しました" "apt-daily-upgrade.service"
 notified "解消: システムのログが届いていません" "直近 10 分に 1 件も届いていません"
 
@@ -106,7 +113,7 @@ grep -qx 'agent_env_reboot_pending_seconds 0' /var/lib/agent-env/node-exporter/s
 # 判定（2 秒ごと）と通知（group_wait 1 秒）が何度か回るのを待ってから、届いていないことを確かめる
 sleep 10
 
-if grep -qE '192\.168\.9\.9|spoof|再起動待ち|/usr/bin/dpkg|/usr/bin/install' /tmp/mon/discord.jsonl; then
+if grep -qE '192\.168\.9\.9|spoof|再起動待ち|/usr/bin/dpkg|/usr/bin/install|/usr/bin/chown' /tmp/mon/discord.jsonl; then
   echo "当たらないはずのログ・指標が通知されました" >&2
   cat /tmp/mon/discord.jsonl >&2
   exit 1
